@@ -7,8 +7,12 @@ import {
   apiRespondFriendRequest,
   apiSendWorkoutInvite,
   apiRespondWorkoutInvite,
+  apiCancelWorkoutInvite,
+  apiUpdateWorkoutInvite,
   apiSendChallenge,
   apiRespondChallenge,
+  apiCancelChallenge,
+  apiUpdateChallenge,
   apiMarkNotificationsRead,
   apiRemoveFriend,
   apiAddFriend,
@@ -413,6 +417,8 @@ export type FriendUser = {
 export type ChallengeVariable =
   | 'calories'
   | 'strength'
+  | 'streak'
+  | 'weekly_volume'
   | 'muscle_weight'
   | 'total_weight'
   | 'time_running';
@@ -431,9 +437,14 @@ export type FriendChallenge = {
   friendId: string;
   friendName: string;
   friendNickname: string;
+  friendAvatarUri?: string;
   details: ChallengeDetails;
-  status: 'pending' | 'accepted' | 'declined';
+  status: 'pending' | 'accepted' | 'declined' | 'completed' | 'cancelled';
+  winnerId?: string; // 'me' | friendId | 'tie'
+  myScore?: number | string;
+  opponentScore?: number | string;
   createdAt: string;
+  resolvedAt?: string;
 };
 
 export type FriendNotification = {
@@ -464,13 +475,16 @@ export type WorkoutInvite = {
   id: string;
   friendId: string;
   friendName: string;
+  friendNickname?: string;
+  friendAvatarUri?: string;
   workoutType: string;
   date: string;
   time: string;
   location?: string;
   note?: string;
-  status: 'pending' | 'accepted' | 'declined';
+  status: 'pending' | 'accepted' | 'declined' | 'completed' | 'cancelled';
   createdAt: string;
+  completedAt?: string;
 };
 
 
@@ -900,6 +914,163 @@ export const INITIAL_NOTIFICATIONS: FriendNotification[] = [
     read: true,
     status: 'accepted',
     message: 'Carlos completó un nuevo récord: 115 kg en Press de Banca Plano 🔥',
+  },
+];
+
+export const INITIAL_SENT_CHALLENGES: FriendChallenge[] = [
+  {
+    id: 'chal-act-1',
+    friendId: 'f-3',
+    friendName: 'Mateo Silva',
+    friendNickname: '@mateo_iron',
+    details: {
+      targetDate: '2026-11-08',
+      variableType: 'strength',
+      variableLabel: 'Fuerza Máxima (PR / 1RM)',
+      muscleOrExercise: 'Press de Banca Plano',
+      message: '¿A ver quién levanta más peso en banca plana este fin de semana?',
+    },
+    status: 'pending',
+    createdAt: '2026-11-05T14:30:00Z',
+  },
+  {
+    id: 'chal-act-2',
+    friendId: 'f-2',
+    friendName: 'Valentina Ortiz',
+    friendNickname: '@valen_lift',
+    details: {
+      targetDate: '2026-11-09',
+      variableType: 'streak',
+      variableLabel: 'Racha de Días Activos',
+      message: 'Duelo de constancia por 7 días seguidos sin excusas ni pausas.',
+    },
+    status: 'accepted',
+    createdAt: '2026-11-04T10:15:00Z',
+  },
+  {
+    id: 'chal-hist-1',
+    friendId: 'f-1',
+    friendName: 'Carlos Mendoza',
+    friendNickname: '@carlos_fit',
+    details: {
+      targetDate: '2026-10-24',
+      variableType: 'strength',
+      variableLabel: 'Fuerza Máxima (PR / 1RM)',
+      muscleOrExercise: 'Press de Banca Plano',
+    },
+    status: 'completed',
+    winnerId: 'me',
+    myScore: 120,
+    opponentScore: 115,
+    createdAt: '2026-10-20T09:00:00Z',
+    resolvedAt: '2026-10-24T18:00:00Z',
+  },
+  {
+    id: 'chal-hist-2',
+    friendId: 'f-4',
+    friendName: 'Laura Ramos',
+    friendNickname: '@lau_wod',
+    details: {
+      targetDate: '2026-10-26',
+      variableType: 'time_running',
+      variableLabel: 'Tiempo (running/cardio)',
+      muscleOrExercise: '5K Running',
+    },
+    status: 'completed',
+    winnerId: 'f-4',
+    myScore: 24.5,
+    opponentScore: 22.8,
+    createdAt: '2026-10-22T16:00:00Z',
+    resolvedAt: '2026-10-26T19:30:00Z',
+  },
+  {
+    id: 'chal-hist-3',
+    friendId: 'f-3',
+    friendName: 'Mateo Silva',
+    friendNickname: '@mateo_iron',
+    details: {
+      targetDate: '2026-10-18',
+      variableType: 'strength',
+      variableLabel: 'Fuerza Máxima (PR / 1RM)',
+      muscleOrExercise: 'Sentadilla Trasera',
+    },
+    status: 'completed',
+    winnerId: 'me',
+    myScore: 140,
+    opponentScore: 135,
+    createdAt: '2026-10-14T11:00:00Z',
+    resolvedAt: '2026-10-18T17:45:00Z',
+  },
+  {
+    id: 'chal-hist-4',
+    friendId: 'f-1',
+    friendName: 'Carlos Mendoza',
+    friendNickname: '@carlos_fit',
+    details: {
+      targetDate: '2026-10-10',
+      variableType: 'weekly_volume',
+      variableLabel: 'Volumen Semanal (Series)',
+      message: 'Cancelado de mutuo acuerdo por viaje.',
+    },
+    status: 'cancelled',
+    createdAt: '2026-10-06T12:00:00Z',
+  },
+];
+
+export const INITIAL_SENT_INVITES: WorkoutInvite[] = [
+  {
+    id: 'inv-act-1',
+    friendId: 'f-1',
+    friendName: 'Carlos Mendoza',
+    friendNickname: '@carlos_fit',
+    workoutType: 'Pesas (Push: Pecho / Hombro / Tríceps)',
+    date: '2026-11-07',
+    time: '06:30 PM',
+    location: 'Gimnasio Central',
+    note: 'Toca tirar pesado en press plano y fondos lastrados.',
+    status: 'accepted',
+    createdAt: '2026-11-05T08:30:00Z',
+  },
+  {
+    id: 'inv-act-2',
+    friendId: 'f-4',
+    friendName: 'Laura Ramos',
+    friendNickname: '@lau_wod',
+    workoutType: 'CrossFit / Funcional',
+    date: '2026-11-09',
+    time: '07:00 AM',
+    location: 'Box CrossFit Evolve',
+    note: 'WOD de resistencia con kettlebells y dominadas.',
+    status: 'pending',
+    createdAt: '2026-11-05T19:00:00Z',
+  },
+  {
+    id: 'inv-hist-1',
+    friendId: 'f-3',
+    friendName: 'Mateo Silva',
+    friendNickname: '@mateo_iron',
+    workoutType: 'Pesas (Pull: Espalda & Bíceps)',
+    date: '2026-10-28',
+    time: '05:30 PM',
+    location: 'Gold Gym',
+    note: 'Sesión brutal de dominadas con lastre y remo Pendlay.',
+    status: 'completed',
+    createdAt: '2026-10-26T15:00:00Z',
+    completedAt: '2026-10-28T19:00:00Z',
+  },
+  {
+    id: 'inv-hist-2',
+    friendId: 'f-2',
+    friendName: 'Valentina Ortiz',
+    friendNickname: '@valen_lift',
+    workoutType: 'Pesas (Legs: Pierna & Glúteos)',
+    date: '2026-10-22',
+    time: '06:00 PM',
+    location: 'Energy Fitness',
+    note: 'Día de sentadillas profundas y hip thrust con barra.',
+    status: 'completed',
+    createdAt: '2026-10-20T10:00:00Z',
+    completedAt: '2026-10-22T19:30:00Z',
   },
 ];
 
@@ -1574,6 +1745,9 @@ type State = {
   rejectFriendRequest: (notificationId: string) => void;
   sendWorkoutInvite: (invite: Omit<WorkoutInvite, 'id' | 'createdAt' | 'status'>) => void;
   respondWorkoutInvite: (notificationId: string, accept: boolean) => void;
+  cancelWorkoutInvite: (inviteId: string) => void;
+  updateWorkoutInvite: (inviteId: string, updates: Partial<WorkoutInvite>) => void;
+  completeWorkoutInvite: (inviteId: string) => void;
   sendChallenge: (challenge: {
     friendId: string;
     friendName: string;
@@ -1581,6 +1755,9 @@ type State = {
     details: ChallengeDetails;
   }) => void;
   respondChallenge: (notificationId: string, accept: boolean) => void;
+  cancelChallenge: (challengeId: string) => void;
+  updateChallenge: (challengeId: string, updates: Partial<FriendChallenge>) => void;
+  completeChallenge: (challengeId: string, winnerId: string, myScore?: number | string, opponentScore?: number | string) => void;
   markNotificationsAsRead: () => void;
   sendFriendRequestTo: (user: FriendUser) => void;
   pendingSentRequestUserIds: string[];
@@ -2165,8 +2342,8 @@ export const useStore = create<State>()(
       // Amigos & Comunidad
       friends: [],
       friendNotifications: [],
-      sentWorkoutInvites: [],
-      sentChallenges: [],
+      sentWorkoutInvites: INITIAL_SENT_INVITES,
+      sentChallenges: INITIAL_SENT_CHALLENGES,
       pendingSentRequestUserIds: [],
       setPendingSentRequestUserIds: (ids) => set({ pendingSentRequestUserIds: ids }),
 
@@ -2304,6 +2481,43 @@ export const useStore = create<State>()(
           };
         }),
 
+      cancelWorkoutInvite: (inviteId) =>
+        set((s) => {
+          if (s.authToken) {
+            apiCancelWorkoutInvite(s.authToken, inviteId).catch(() => {});
+          }
+          return {
+            sentWorkoutInvites: (s.sentWorkoutInvites || []).map((inv) =>
+              inv.id === inviteId ? { ...inv, status: 'cancelled' } : inv
+            ),
+          };
+        }),
+
+      updateWorkoutInvite: (inviteId, updates) =>
+        set((s) => {
+          if (s.authToken) {
+            apiUpdateWorkoutInvite(s.authToken, inviteId, {
+              targetDate: updates.date,
+              targetTime: updates.time,
+              workoutType: updates.workoutType,
+              location: updates.location,
+              note: updates.note,
+            }).catch(() => {});
+          }
+          return {
+            sentWorkoutInvites: (s.sentWorkoutInvites || []).map((inv) =>
+              inv.id === inviteId ? { ...inv, ...updates } : inv
+            ),
+          };
+        }),
+
+      completeWorkoutInvite: (inviteId) =>
+        set((s) => ({
+          sentWorkoutInvites: (s.sentWorkoutInvites || []).map((inv) =>
+            inv.id === inviteId ? { ...inv, status: 'completed', completedAt: new Date().toISOString() } : inv
+          ),
+        })),
+
       sendChallenge: (challenge) =>
         set((s) => {
           const newChallenge: FriendChallenge = {
@@ -2361,6 +2575,54 @@ export const useStore = create<State>()(
             ),
           };
         }),
+
+      cancelChallenge: (challengeId) =>
+        set((s) => {
+          if (s.authToken) {
+            apiCancelChallenge(s.authToken, challengeId).catch(() => {});
+          }
+          return {
+            sentChallenges: (s.sentChallenges || []).map((chal) =>
+              chal.id === challengeId ? { ...chal, status: 'cancelled' } : chal
+            ),
+          };
+        }),
+
+      updateChallenge: (challengeId, updates) =>
+        set((s) => {
+          if (s.authToken && updates.details) {
+            apiUpdateChallenge(s.authToken, challengeId, {
+              targetDate: updates.details.targetDate,
+              variableType: updates.details.variableType,
+              variableLabel: updates.details.variableLabel,
+              muscleOrExercise: updates.details.muscleOrExercise,
+              message: updates.details.message,
+            }).catch(() => {});
+          }
+          return {
+            sentChallenges: (s.sentChallenges || []).map((chal) =>
+              chal.id === challengeId
+                ? { ...chal, ...updates, details: { ...chal.details, ...(updates.details || {}) } }
+                : chal
+            ),
+          };
+        }),
+
+      completeChallenge: (challengeId, winnerId, myScore, opponentScore) =>
+        set((s) => ({
+          sentChallenges: (s.sentChallenges || []).map((chal) =>
+            chal.id === challengeId
+              ? {
+                  ...chal,
+                  status: 'completed',
+                  winnerId,
+                  myScore,
+                  opponentScore,
+                  resolvedAt: new Date().toISOString(),
+                }
+              : chal
+          ),
+        })),
 
       markNotificationsAsRead: () =>
         set((s) => {
@@ -2695,8 +2957,8 @@ export const useStore = create<State>()(
         privacySettings: { ...DEFAULT_PRIVACY_SETTINGS, ...(persistedState?.privacySettings || {}) },
         friends: Array.isArray(persistedState?.friends) ? (persistedState.friends as FriendUser[]).filter((f: FriendUser) => !f.id.startsWith('f-') || !SEED_FRIENDS.some((sf) => sf.id === f.id)) : (currentState.friends || []),
         friendNotifications: Array.isArray(persistedState?.friendNotifications) ? (persistedState.friendNotifications as FriendNotification[]).filter((n: FriendNotification) => !n.id.startsWith('notif-chal-demo') && !n.id.startsWith('notif-1') && !n.id.startsWith('notif-2') && !n.id.startsWith('notif-act-1')) : (currentState.friendNotifications || []),
-        sentWorkoutInvites: Array.isArray(persistedState?.sentWorkoutInvites) ? persistedState.sentWorkoutInvites : (currentState.sentWorkoutInvites || []),
-        sentChallenges: Array.isArray(persistedState?.sentChallenges) ? persistedState.sentChallenges : [],
+        sentWorkoutInvites: Array.isArray(persistedState?.sentWorkoutInvites) && persistedState.sentWorkoutInvites.length > 0 ? persistedState.sentWorkoutInvites : INITIAL_SENT_INVITES,
+        sentChallenges: Array.isArray(persistedState?.sentChallenges) && persistedState.sentChallenges.length > 0 ? persistedState.sentChallenges : INITIAL_SENT_CHALLENGES,
         pendingSentRequestUserIds: Array.isArray(persistedState?.pendingSentRequestUserIds) ? persistedState.pendingSentRequestUserIds : [],
         activePaletteId: persistedState?.activePaletteId || 'default',
         customPalettes: Array.isArray(persistedState?.customPalettes) ? persistedState.customPalettes : [],

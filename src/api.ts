@@ -575,6 +575,94 @@ export async function apiRespondChallenge(
   return data;
 }
 
+export async function apiCancelWorkoutInvite(
+  token: string,
+  inviteId: string,
+): Promise<{ success: boolean }> {
+  const res = await fetch(`${getServerUrl()}/api/workouts/invite/${inviteId}/cancel`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Error al cancelar invitación.');
+  }
+  return data;
+}
+
+export async function apiUpdateWorkoutInvite(
+  token: string,
+  inviteId: string,
+  payload: {
+    workoutType?: string;
+    targetDate?: string;
+    targetTime?: string;
+    location?: string;
+    note?: string;
+  },
+): Promise<{ success: boolean; invitation: any }> {
+  const res = await fetch(`${getServerUrl()}/api/workouts/invite/${inviteId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Error al actualizar invitación.');
+  }
+  return data;
+}
+
+export async function apiCancelChallenge(
+  token: string,
+  challengeId: string,
+): Promise<{ success: boolean }> {
+  const res = await fetch(`${getServerUrl()}/api/challenges/${challengeId}/cancel`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Error al cancelar reto.');
+  }
+  return data;
+}
+
+export async function apiUpdateChallenge(
+  token: string,
+  challengeId: string,
+  payload: {
+    targetDate?: string;
+    variableType?: string;
+    variableLabel?: string;
+    muscleOrExercise?: string;
+    message?: string;
+  },
+): Promise<{ success: boolean; challenge: any }> {
+  const res = await fetch(`${getServerUrl()}/api/challenges/${challengeId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Error al actualizar reto.');
+  }
+  return data;
+}
+
 export async function apiGetNotifications(token: string): Promise<{ notifications: any[] }> {
   const res = await fetch(`${getServerUrl()}/api/notifications`, {
     method: 'GET',

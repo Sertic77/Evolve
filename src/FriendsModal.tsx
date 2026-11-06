@@ -31,6 +31,8 @@ import {
   ChallengeDetails,
   ChallengeVariable,
   SEED_EXERCISES,
+  FriendChallenge,
+  WorkoutInvite,
 } from './store';
 import { getServerUrl, apiGetFriendRequests, apiGetUserFullProfile } from './api';
 import { syncSocialFromDatabase, flushPendingSync } from './syncService';
@@ -143,8 +145,23 @@ export function FriendsModal({
   const pendingSentRequestUserIds = useStore((s) => s.pendingSentRequestUserIds) || [];
   const setPendingSentRequestUserIds = useStore((s) => s.setPendingSentRequestUserIds);
   const removeFriend = useStore((s) => s.removeFriend);
+  const sentChallenges = useStore((s) => s.sentChallenges) || [];
+  const sentWorkoutInvites = useStore((s) => s.sentWorkoutInvites) || [];
+  const cancelChallenge = useStore((s) => s.cancelChallenge);
+  const updateChallenge = useStore((s) => s.updateChallenge);
+  const completeChallenge = useStore((s) => s.completeChallenge);
+  const cancelWorkoutInvite = useStore((s) => s.cancelWorkoutInvite);
+  const updateWorkoutInvite = useStore((s) => s.updateWorkoutInvite);
+  const completeWorkoutInvite = useStore((s) => s.completeWorkoutInvite);
 
   // Estados locales
+  const [mainVariant, setMainVariant] = useState<'community' | 'challenges'>('community');
+  const [challengesSubTab, setChallengesSubTab] = useState<'active' | 'history'>('active');
+  const [selectedScoreboardFriendId, setSelectedScoreboardFriendId] = useState<string>('all');
+  const [editingChallenge, setEditingChallenge] = useState<FriendChallenge | null>(null);
+  const [editingInvite, setEditingInvite] = useState<WorkoutInvite | null>(null);
+  const [resolvingChallenge, setResolvingChallenge] = useState<FriendChallenge | null>(null);
+
   const [activeTab, setActiveTab] = useState<'friends' | 'discover'>('friends');
   const [searchQuery, setSearchQuery] = useState('');
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
@@ -362,6 +379,198 @@ export function FriendsModal({
     );
   };
 
+  // Total de retos e invitaciones vigentes para badge del selector doble
+  const totalActiveChallengesAndInvites = useMemo(() => {
+    const actChal = sentChallenges.filter((c) => c.status === 'pending' || c.status === 'accepted').length;
+    const actInv = sentWorkoutInvites.filter((i) => i.status === 'pending' || i.status === 'accepted').length;
+    return actChal + actInv;
+  }, [sentChallenges, sentWorkoutInvites]);
+
+  // Amigo seleccionado actualmente en el filtro de Marcador (Individual o Global)
+  const selectedScoreboardFriend = useMemo(() => {
+    if (selectedScoreboardFriendId === 'all') return null;
+    return (
+      friends.find(
+        (f) =>
+          f.id === selectedScoreboardFriendId ||
+          f.nickname.toLowerCase() === selectedScoreboardFriendId.toLowerCase()
+      ) || null
+    );
+  }, [friends, selectedScoreboardFriendId]);
+
+  // Marcador (Scoreboard): Retos Ganados, Retos Perdidos, Quedadas e Indicador de Efectividad (Global o Individual)
+  const scoreboard = useMemo(() => {
+    const isGlobal = selectedScoreboardFriendId === 'all';
+
+    const matchFriend = (fId?: string, fNick?: string) => {
+      if (isGlobal) return true;
+      if (fId && fId === selectedScoreboardFriendId) return true;
+      if (fNick && fNick.toLowerCase() === selectedScoreboardFriendId.toLowerCase()) return true;
+      return false;
+    };
+
+    const relChallenges = sentChallenges.filter((c) => matchFriend(c.friendId, c.friendNickname));
+    const relInvites = sentWorkoutInvites.filter((i) => matchFriend(i.friendId, i.friendNickname));
+
+    const won = relChallenges.filter((c) => c.status === 'completed' && c.winnerId === 'me').length;
+    const lost = relChallenges.filter(
+      (c) => c.status === 'completed' && c.winnerId && c.winnerId !== 'me' && c.winnerId !== 'tie'
+    ).length;
+    const ties = relChallenges.filter((c) => c.status === 'completed' && c.winnerId === 'tie').length;
+    const completedInvites = relInvites.filter((i) => i.status === 'completed').length;
+
+    const totalResolved = won + lost;
+    const winRate = totalResolved > 0 ? Math.round((won / totalResolved) * 100) : 0;
+
+    return {
+      won,
+      lost,
+      ties,
+      completedInvites,
+      winRate,
+      totalChallenges: relChallenges.length,
+      totalInvites: relInvites.length,
+    };
+  }, [sentChallenges, sentWorkoutInvites, selectedScoreboardFriendId]);
+
+  // Listas de Retos e Invitaciones: Vigentes
+  const activeChallenges = useMemo(() => {
+    const isGlobal = selectedScoreboardFriendId === 'all';
+    return sentChallenges.filter((c) => {
+      const isActive = c.status === 'pending' || c.status === 'accepted';
+      if (!isActive) return false;
+      if (isGlobal) return true;
+      return (
+        c.friendId === selectedScoreboardFriendId ||
+        c.friendNickname.toLowerCase() === selectedScoreboardFriendId.toLowerCase()
+      );
+    });
+  }, [sentChallenges, selectedScoreboardFriendId]);
+
+  const activeInvites = useMemo(() => {
+    const isGlobal = selectedScoreboardFriendId === 'all';
+    return sentWorkoutInvites.filter((i) => {
+      const isActive = i.status === 'pending' || i.status === 'accepted';
+      if (!isActive) return false;
+      if (isGlobal) return true;
+      return (
+        i.friendId === selectedScoreboardFriendId ||
+        (i.friendNickname && i.friendNickname.toLowerCase() === selectedScoreboardFriendId.toLowerCase())
+      );
+    });
+  }, [sentWorkoutInvites, selectedScoreboardFriendId]);
+
+  // Listas de Retos e Invitaciones: Historial
+  const historyChallenges = useMemo(() => {
+    const isGlobal = selectedScoreboardFriendId === 'all';
+    return sentChallenges.filter((c) => {
+      const isHist = c.status === 'completed' || c.status === 'cancelled' || c.status === 'declined';
+      if (!isHist) return false;
+      if (isGlobal) return true;
+      return (
+        c.friendId === selectedScoreboardFriendId ||
+        c.friendNickname.toLowerCase() === selectedScoreboardFriendId.toLowerCase()
+      );
+    });
+  }, [sentChallenges, selectedScoreboardFriendId]);
+
+  const historyInvites = useMemo(() => {
+    const isGlobal = selectedScoreboardFriendId === 'all';
+    return sentWorkoutInvites.filter((i) => {
+      const isHist = i.status === 'completed' || i.status === 'cancelled' || i.status === 'declined';
+      if (!isHist) return false;
+      if (isGlobal) return true;
+      return (
+        i.friendId === selectedScoreboardFriendId ||
+        (i.friendNickname && i.friendNickname.toLowerCase() === selectedScoreboardFriendId.toLowerCase())
+      );
+    });
+  }, [sentWorkoutInvites, selectedScoreboardFriendId]);
+
+  // Helper para datos actualizados del amigo
+  const getFriendDetails = (friendId?: string, friendNickname?: string, fallbackName?: string) => {
+    const f = friends.find(
+      (fr) =>
+        (friendId && fr.id === friendId) ||
+        (friendNickname && fr.nickname.toLowerCase() === friendNickname.toLowerCase())
+    );
+    return {
+      name: f?.name || fallbackName || 'Compañero',
+      nickname: f?.nickname || friendNickname || '@atleta',
+      avatarUri: f?.avatarUri,
+      color: f?.color || '#6366F1',
+      initials: f?.initials || (fallbackName ? fallbackName.substring(0, 2).toUpperCase() : 'AT'),
+      level: f?.level || 15,
+      rank: f?.rank || 'Atleta',
+    };
+  };
+
+  const handleCancelChallenge = (challenge: FriendChallenge) => {
+    showAlert(
+      '¿Cancelar Reto? ⚠️',
+      `¿Estás seguro de que deseas cancelar el reto con ${challenge.friendName}? Se marcará como cancelado.`,
+      'delete',
+      [
+        { text: 'Volver', style: 'cancel' },
+        {
+          text: 'Sí, cancelar',
+          style: 'destructive',
+          onPress: () => {
+            hideAlert();
+            cancelChallenge(challenge.id);
+            setTimeout(() => {
+              showAlert('Reto Cancelado 🚫', `El reto con ${challenge.friendName} ha sido cancelado.`, 'info');
+            }, 200);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleCancelInvite = (invite: WorkoutInvite) => {
+    showAlert(
+      '¿Cancelar Quedada? ⚠️',
+      `¿Estás seguro de que deseas cancelar la quedada de entrenamiento con ${invite.friendName}?`,
+      'delete',
+      [
+        { text: 'Volver', style: 'cancel' },
+        {
+          text: 'Sí, cancelar',
+          style: 'destructive',
+          onPress: () => {
+            hideAlert();
+            cancelWorkoutInvite(invite.id);
+            setTimeout(() => {
+              showAlert('Quedada Cancelada 🚫', `La invitación con ${invite.friendName} ha sido cancelada.`, 'info');
+            }, 200);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleCompleteInvite = (invite: WorkoutInvite) => {
+    showAlert(
+      '¿Completar Entrenamiento? 🏋️‍♂️',
+      `¿Has finalizado la sesión de entrenamiento de ${invite.workoutType} junto a ${invite.friendName}? Se marcará como realizada y ganarán +40 XP.`,
+      'success',
+      [
+        { text: 'Aún no', style: 'cancel' },
+        {
+          text: '¡Sí, completado!',
+          style: 'default',
+          onPress: () => {
+            hideAlert();
+            completeWorkoutInvite(invite.id);
+            setTimeout(() => {
+              showAlert('¡Entrenamiento Realizado! 🏆', `Quedada con ${invite.friendName} registrada con éxito en el historial (+40 XP).`, 'success');
+            }, 200);
+          },
+        },
+      ]
+    );
+  };
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.container, { backgroundColor: palette.bg }]}>
@@ -432,6 +641,88 @@ export function FriendsModal({
           </View>
         </View>
 
+        {/* ==========================================================
+            SELECTOR DOBLE DE VARIANTE: COMUNIDAD VS RETOS & QUEDADAS
+        ========================================================== */}
+        <View
+          style={[
+            styles.mainVariantRow,
+            {
+              backgroundColor: palette.cardBg,
+              borderBottomColor: palette.border,
+            },
+          ]}
+        >
+          <View style={[styles.mainVariantTrack, { backgroundColor: palette.isDark ? '#0F172A' : '#E2E8F0' }]}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setMainVariant('community')}
+              style={[
+                styles.mainVariantBtn,
+                mainVariant === 'community' && [
+                  styles.mainVariantBtnActive,
+                  { backgroundColor: palette.cardBg, borderColor: palette.border },
+                ],
+              ]}
+            >
+              <Ionicons
+                name="people"
+                size={16}
+                color={mainVariant === 'community' ? c1 : palette.textSub}
+                style={{ marginRight: 6 }}
+              />
+              <Text
+                style={[
+                  styles.mainVariantBtnText,
+                  {
+                    color: mainVariant === 'community' ? palette.text : palette.textSub,
+                    fontWeight: mainVariant === 'community' ? '800' : '600',
+                    fontFamily: subtitleFont,
+                  },
+                ]}
+              >
+                Comunidad ({friends.length})
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setMainVariant('challenges')}
+              style={[
+                styles.mainVariantBtn,
+                mainVariant === 'challenges' && [
+                  styles.mainVariantBtnActive,
+                  { backgroundColor: palette.cardBg, borderColor: palette.border },
+                ],
+              ]}
+            >
+              <Ionicons
+                name="trophy"
+                size={16}
+                color={mainVariant === 'challenges' ? c2 : palette.textSub}
+                style={{ marginRight: 6 }}
+              />
+              <Text
+                style={[
+                  styles.mainVariantBtnText,
+                  {
+                    color: mainVariant === 'challenges' ? palette.text : palette.textSub,
+                    fontWeight: mainVariant === 'challenges' ? '800' : '600',
+                    fontFamily: subtitleFont,
+                  },
+                ]}
+              >
+                Retos & Quedadas
+              </Text>
+              {totalActiveChallengesAndInvites > 0 && (
+                <View style={[styles.mainVariantBadge, { backgroundColor: c1 }]}>
+                  <Text style={styles.mainVariantBadgeText}>{totalActiveChallengesAndInvites}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
@@ -444,7 +735,9 @@ export function FriendsModal({
             />
           }
         >
-          {/* Banner de Comunidad y Estadísticas */}
+          {mainVariant === 'community' ? (
+            <>
+              {/* Banner de Comunidad y Estadísticas */}
           <LinearGradient
             colors={[c1, c2]}
             start={{ x: 0, y: 0 }}
@@ -857,6 +1150,851 @@ export function FriendsModal({
             </View>
           )}
           </Animated.View>
+            </>
+          ) : (
+            <View style={styles.challengesContainer}>
+              {/* 1. SECCIÓN MARCADOR */}
+              <View style={[styles.scoreboardContainer, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+                <View style={styles.scoreboardHeaderRow}>
+                  <View style={{ flex: 1 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={[styles.scoreboardTitle, { color: palette.text, fontFamily: titleFont }]}>
+                        Marcador de Competición
+                      </Text>
+                      <View style={[styles.scoreboardBadgeTag, { backgroundColor: `${c1}20` }]}>
+                        <Text style={[styles.scoreboardBadgeTagText, { color: c1, fontFamily: subtitleFont }]}>
+                          {selectedScoreboardFriendId === 'all' ? 'GLOBAL' : 'INDIVIDUAL'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.scoreboardSubtitle, { color: palette.textSub, fontFamily: bodyFont }]}>
+                      {selectedScoreboardFriendId === 'all'
+                        ? 'Balance total de duelos y entrenamientos con todos tus amigos'
+                        : `Récord cara a cara vs ${selectedScoreboardFriend?.name || 'este atleta'}`}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Selector horizontal de amigo para vista INDIVIDUAL o GLOBAL */}
+                <View style={styles.friendFilterRowWrap}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.friendChipsScroll}>
+                    {/* Opción Global */}
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => setSelectedScoreboardFriendId('all')}
+                      style={[
+                        styles.friendChipItem,
+                        {
+                          backgroundColor: selectedScoreboardFriendId === 'all' ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
+                          borderColor: selectedScoreboardFriendId === 'all' ? c1 : palette.border,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="globe-outline"
+                        size={14}
+                        color={selectedScoreboardFriendId === 'all' ? '#FFF' : palette.textSub}
+                        style={{ marginRight: 4 }}
+                      />
+                      <Text
+                        style={[
+                          styles.friendChipText,
+                          {
+                            color: selectedScoreboardFriendId === 'all' ? '#FFF' : palette.text,
+                            fontWeight: selectedScoreboardFriendId === 'all' ? '800' : '600',
+                            fontFamily: subtitleFont,
+                          },
+                        ]}
+                      >
+                        Global (Todos)
+                      </Text>
+                    </TouchableOpacity>
+
+                    {/* Amigos individuales */}
+                    {friends.map((fr) => {
+                      const isSelected = selectedScoreboardFriendId === fr.id || selectedScoreboardFriendId === fr.nickname;
+                      const avatarSource = resolveAvatarSource(fr.avatarUri);
+                      return (
+                        <TouchableOpacity
+                          key={fr.id || fr.nickname}
+                          activeOpacity={0.8}
+                          onPress={() => setSelectedScoreboardFriendId(fr.id || fr.nickname)}
+                          style={[
+                            styles.friendChipItem,
+                            {
+                              backgroundColor: isSelected ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
+                              borderColor: isSelected ? c1 : palette.border,
+                            },
+                          ]}
+                        >
+                          {avatarSource ? (
+                            <Image source={avatarSource} style={styles.friendChipAvatar} resizeMode="cover" />
+                          ) : (
+                            <View style={[styles.friendChipAvatarPlaceholder, { backgroundColor: fr.color || '#6366F1' }]}>
+                              <Text style={styles.friendChipAvatarInitials}>{fr.initials || 'AT'}</Text>
+                            </View>
+                          )}
+                          <Text
+                            style={[
+                              styles.friendChipText,
+                              {
+                                color: isSelected ? '#FFF' : palette.text,
+                                fontWeight: isSelected ? '800' : '600',
+                                fontFamily: subtitleFont,
+                              },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {fr.name.split(' ')[0]}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                {/* 4 Cards de Métricas del Marcador */}
+                <View style={styles.scoreboardGrid}>
+                  {/* Retos Ganados */}
+                  <View style={[styles.scoreTile, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: '#10B98130' }]}>
+                    <View style={styles.scoreTileTop}>
+                      <Text style={styles.scoreTileEmoji}>🏆</Text>
+                      <View style={[styles.scorePillBadge, { backgroundColor: '#10B98120' }]}>
+                        <Text style={[styles.scorePillBadgeText, { color: '#10B981' }]}>+50 XP c/u</Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.scoreTileValue, { color: '#10B981', fontFamily: dataFont }]}>
+                      {scoreboard.won}
+                    </Text>
+                    <Text style={[styles.scoreTileLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                      Retos Ganados
+                    </Text>
+                  </View>
+
+                  {/* Retos Perdidos */}
+                  <View style={[styles.scoreTile, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: '#EF444430' }]}>
+                    <View style={styles.scoreTileTop}>
+                      <Text style={styles.scoreTileEmoji}>💀</Text>
+                      <View style={[styles.scorePillBadge, { backgroundColor: '#EF444420' }]}>
+                        <Text style={[styles.scorePillBadgeText, { color: '#EF4444' }]}>-25 XP</Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.scoreTileValue, { color: '#EF4444', fontFamily: dataFont }]}>
+                      {scoreboard.lost}
+                    </Text>
+                    <Text style={[styles.scoreTileLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                      Retos Perdidos
+                    </Text>
+                  </View>
+
+                  {/* Quedadas Realizadas */}
+                  <View style={[styles.scoreTile, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: '#3B82F630' }]}>
+                    <View style={styles.scoreTileTop}>
+                      <Text style={styles.scoreTileEmoji}>🏋️‍♂️</Text>
+                      <View style={[styles.scorePillBadge, { backgroundColor: '#3B82F620' }]}>
+                        <Text style={[styles.scorePillBadgeText, { color: '#3B82F6' }]}>+40 XP c/u</Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.scoreTileValue, { color: '#3B82F6', fontFamily: dataFont }]}>
+                      {scoreboard.completedInvites}
+                    </Text>
+                    <Text style={[styles.scoreTileLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                      Quedadas Hechas
+                    </Text>
+                  </View>
+
+                  {/* Efectividad / Winrate */}
+                  <View style={[styles.scoreTile, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: '#F59E0B30' }]}>
+                    <View style={styles.scoreTileTop}>
+                      <Text style={styles.scoreTileEmoji}>🎯</Text>
+                      <View style={[styles.scorePillBadge, { backgroundColor: '#F59E0B20' }]}>
+                        <Text style={[styles.scorePillBadgeText, { color: '#F59E0B' }]}>
+                          {scoreboard.won}W - {scoreboard.lost}L
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.scoreTileValue, { color: '#F59E0B', fontFamily: dataFont }]}>
+                      {scoreboard.winRate}%
+                    </Text>
+                    <Text style={[styles.scoreTileLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                      Efectividad
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* 2. SUBTABS: VIGENTES VS HISTORIAL */}
+              <View style={[styles.subTabSelectorRow, { backgroundColor: palette.isDark ? '#0F172A' : '#E2E8F0' }]}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => setChallengesSubTab('active')}
+                  style={[
+                    styles.subTabBtn,
+                    challengesSubTab === 'active' && [
+                      styles.subTabBtnActive,
+                      { backgroundColor: palette.cardBg, borderColor: palette.border },
+                    ],
+                  ]}
+                >
+                  <Ionicons
+                    name="flash"
+                    size={15}
+                    color={challengesSubTab === 'active' ? c1 : palette.textSub}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text
+                    style={[
+                      styles.subTabBtnText,
+                      {
+                        color: challengesSubTab === 'active' ? palette.text : palette.textSub,
+                        fontWeight: challengesSubTab === 'active' ? '800' : '600',
+                        fontFamily: subtitleFont,
+                      },
+                    ]}
+                  >
+                    Vigentes ({activeChallenges.length + activeInvites.length})
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => setChallengesSubTab('history')}
+                  style={[
+                    styles.subTabBtn,
+                    challengesSubTab === 'history' && [
+                      styles.subTabBtnActive,
+                      { backgroundColor: palette.cardBg, borderColor: palette.border },
+                    ],
+                  ]}
+                >
+                  <Ionicons
+                    name="time"
+                    size={15}
+                    color={challengesSubTab === 'history' ? c2 : palette.textSub}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text
+                    style={[
+                      styles.subTabBtnText,
+                      {
+                        color: challengesSubTab === 'history' ? palette.text : palette.textSub,
+                        fontWeight: challengesSubTab === 'history' ? '800' : '600',
+                        fontFamily: subtitleFont,
+                      },
+                    ]}
+                  >
+                    Historial ({historyChallenges.length + historyInvites.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* 3. VISTA: RETOS & QUEDADAS VIGENTES */}
+              {challengesSubTab === 'active' && (
+                <View style={styles.sectionWrap}>
+                  {activeChallenges.length === 0 && activeInvites.length === 0 ? (
+                    <View style={[styles.emptyBox, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+                      <Ionicons name="trophy-outline" size={44} color={palette.textSub} style={{ opacity: 0.5 }} />
+                      <Text style={[styles.emptyTitle, { color: palette.text, fontFamily: titleFont }]}>
+                        No hay retos ni quedadas vigentes
+                      </Text>
+                      <Text style={[styles.emptySubtitle, { color: palette.textSub, fontFamily: bodyFont, textAlign: 'center' }]}>
+                        {selectedScoreboardFriendId === 'all'
+                          ? 'Desafía a tus compañeros a un duelo de fuerza o invítalos a entrenar juntos.'
+                          : `No tienes retos ni quedadas activas con ${selectedScoreboardFriend?.name || 'este atleta'}.`}
+                      </Text>
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        onPress={() => setMainVariant('community')}
+                        style={[styles.primaryActionBtn, { backgroundColor: c1, marginTop: 14 }]}
+                      >
+                        <Ionicons name="people" size={16} color="#FFF" style={{ marginRight: 6 }} />
+                        <Text style={[styles.primaryActionBtnText, { fontFamily: subtitleFont }]}>
+                          Ver lista de amigos
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : (
+                    <>
+                      {/* Retos 1 vs 1 Vigentes */}
+                      {activeChallenges.length > 0 && (
+                        <View style={{ marginBottom: 18 }}>
+                          <View style={styles.groupHeaderRow}>
+                            <Ionicons name="flame" size={16} color="#EF4444" style={{ marginRight: 6 }} />
+                            <Text style={[styles.groupHeaderText, { color: palette.text, fontFamily: titleFont }]}>
+                              Retos 1 vs 1 en Curso ({activeChallenges.length})
+                            </Text>
+                          </View>
+
+                          {activeChallenges.map((chal) => {
+                            const friendInfo = getFriendDetails(chal.friendId, chal.friendNickname, chal.friendName);
+                            const avatarSource = resolveAvatarSource(chal.friendAvatarUri || friendInfo.avatarUri);
+                            const isAccepted = chal.status === 'accepted';
+
+                            return (
+                              <View
+                                key={chal.id}
+                                style={[
+                                  styles.activeCard,
+                                  {
+                                    backgroundColor: palette.cardBg,
+                                    borderColor: isAccepted ? `${c1}50` : palette.border,
+                                  },
+                                ]}
+                              >
+                                {/* Cabecera de la Card */}
+                                <View style={styles.cardHeaderRow}>
+                                  <View style={styles.cardHeaderLeft}>
+                                    {avatarSource ? (
+                                      <Image source={avatarSource} style={styles.cardAvatar} resizeMode="cover" />
+                                    ) : (
+                                      <View style={[styles.cardAvatarPlaceholder, { backgroundColor: friendInfo.color }]}>
+                                        <Text style={styles.cardAvatarInitials}>{friendInfo.initials}</Text>
+                                      </View>
+                                    )}
+                                    <View style={{ marginLeft: 10, flex: 1 }}>
+                                      <Text style={[styles.cardFriendName, { color: palette.text, fontFamily: titleFont }]} numberOfLines={1}>
+                                        {friendInfo.name}
+                                      </Text>
+                                      <Text style={[styles.cardFriendNick, { color: palette.textSub, fontFamily: bodyFont }]} numberOfLines={1}>
+                                        {friendInfo.nickname} · Nvl {friendInfo.level}
+                                      </Text>
+                                    </View>
+                                  </View>
+
+                                  <View
+                                    style={[
+                                      styles.statusBadge,
+                                      {
+                                        backgroundColor: isAccepted ? `${c1}20` : '#F59E0B20',
+                                        borderColor: isAccepted ? `${c1}40` : '#F59E0B40',
+                                      },
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.statusBadgeText,
+                                        {
+                                          color: isAccepted ? c1 : '#F59E0B',
+                                          fontFamily: subtitleFont,
+                                        },
+                                      ]}
+                                    >
+                                      {isAccepted ? '⚡ En Curso' : '⏳ Pendiente'}
+                                    </Text>
+                                  </View>
+                                </View>
+
+                                {/* Caja de Detalles del Reto */}
+                                <View style={[styles.cardDetailsBox, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: palette.border }]}>
+                                  <View style={styles.detailRow}>
+                                    <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                      🎯 Variable:
+                                    </Text>
+                                    <Text style={[styles.detailVal, { color: palette.text, fontFamily: titleFont }]}>
+                                      {chal.details.variableLabel}
+                                    </Text>
+                                  </View>
+
+                                  {chal.details.muscleOrExercise ? (
+                                    <View style={styles.detailRow}>
+                                      <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                        💪 Ejercicio:
+                                      </Text>
+                                      <Text style={[styles.detailVal, { color: palette.text, fontFamily: bodyFont }]}>
+                                        {chal.details.muscleOrExercise}
+                                      </Text>
+                                    </View>
+                                  ) : null}
+
+                                  <View style={styles.detailRow}>
+                                    <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                      📅 Límite:
+                                    </Text>
+                                    <Text style={[styles.detailVal, { color: palette.text, fontFamily: bodyFont }]}>
+                                      {chal.details.targetDate}
+                                    </Text>
+                                  </View>
+
+                                  {chal.details.targetValue ? (
+                                    <View style={styles.detailRow}>
+                                      <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                        🏆 Marca Objetivo:
+                                      </Text>
+                                      <Text style={[styles.detailVal, { color: c1, fontFamily: dataFont }]}>
+                                        {chal.details.targetValue}
+                                      </Text>
+                                    </View>
+                                  ) : null}
+
+                                  {chal.details.message ? (
+                                    <View style={[styles.detailRow, { alignItems: 'flex-start', marginTop: 3 }]}>
+                                      <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                        💬 Mensaje:
+                                      </Text>
+                                      <Text style={[styles.detailVal, { color: palette.textSub, fontFamily: bodyFont, fontStyle: 'italic', flex: 1 }]}>
+                                        "{chal.details.message}"
+                                      </Text>
+                                    </View>
+                                  ) : null}
+                                </View>
+
+                                {/* Botones de Acción: Editar, Cancelar, Resolver */}
+                                <View style={styles.cardActionsRow}>
+                                  <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    onPress={() => setEditingChallenge(chal)}
+                                    style={[styles.cardActionBtn, { backgroundColor: palette.isDark ? '#1E293B' : '#F1F5F9', borderColor: palette.border }]}
+                                  >
+                                    <Ionicons name="create-outline" size={15} color={palette.text} style={{ marginRight: 4 }} />
+                                    <Text style={[styles.cardActionBtnText, { color: palette.text, fontFamily: subtitleFont }]}>
+                                      Editar
+                                    </Text>
+                                  </TouchableOpacity>
+
+                                  <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    onPress={() => handleCancelChallenge(chal)}
+                                    style={[styles.cardActionBtn, { backgroundColor: '#EF444415', borderColor: '#EF444430' }]}
+                                  >
+                                    <Ionicons name="close-circle-outline" size={15} color="#EF4444" style={{ marginRight: 4 }} />
+                                    <Text style={[styles.cardActionBtnText, { color: '#EF4444', fontFamily: subtitleFont }]}>
+                                      Cancelar
+                                    </Text>
+                                  </TouchableOpacity>
+
+                                  <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    onPress={() => setResolvingChallenge(chal)}
+                                    style={[styles.cardActionBtn, { backgroundColor: `${c1}20`, borderColor: `${c1}50` }]}
+                                  >
+                                    <Ionicons name="trophy-outline" size={15} color={c1} style={{ marginRight: 4 }} />
+                                    <Text style={[styles.cardActionBtnText, { color: c1, fontFamily: subtitleFont }]}>
+                                      Resolver
+                                    </Text>
+                                  </TouchableOpacity>
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+
+                      {/* Quedadas de Entrenamiento Vigentes */}
+                      {activeInvites.length > 0 && (
+                        <View style={{ marginBottom: 18 }}>
+                          <View style={styles.groupHeaderRow}>
+                            <Ionicons name="barbell" size={16} color="#3B82F6" style={{ marginRight: 6 }} />
+                            <Text style={[styles.groupHeaderText, { color: palette.text, fontFamily: titleFont }]}>
+                              Quedadas de Entrenamiento ({activeInvites.length})
+                            </Text>
+                          </View>
+
+                          {activeInvites.map((inv) => {
+                            const friendInfo = getFriendDetails(inv.friendId, inv.friendNickname, inv.friendName);
+                            const avatarSource = resolveAvatarSource(inv.friendAvatarUri || friendInfo.avatarUri);
+                            const isAccepted = inv.status === 'accepted';
+
+                            return (
+                              <View
+                                key={inv.id}
+                                style={[
+                                  styles.activeCard,
+                                  {
+                                    backgroundColor: palette.cardBg,
+                                    borderColor: isAccepted ? '#3B82F650' : palette.border,
+                                  },
+                                ]}
+                              >
+                                {/* Cabecera de la Card */}
+                                <View style={styles.cardHeaderRow}>
+                                  <View style={styles.cardHeaderLeft}>
+                                    {avatarSource ? (
+                                      <Image source={avatarSource} style={styles.cardAvatar} resizeMode="cover" />
+                                    ) : (
+                                      <View style={[styles.cardAvatarPlaceholder, { backgroundColor: friendInfo.color }]}>
+                                        <Text style={styles.cardAvatarInitials}>{friendInfo.initials}</Text>
+                                      </View>
+                                    )}
+                                    <View style={{ marginLeft: 10, flex: 1 }}>
+                                      <Text style={[styles.cardFriendName, { color: palette.text, fontFamily: titleFont }]} numberOfLines={1}>
+                                        {friendInfo.name}
+                                      </Text>
+                                      <Text style={[styles.cardFriendNick, { color: palette.textSub, fontFamily: bodyFont }]} numberOfLines={1}>
+                                        {friendInfo.nickname} · Nvl {friendInfo.level}
+                                      </Text>
+                                    </View>
+                                  </View>
+
+                                  <View
+                                    style={[
+                                      styles.statusBadge,
+                                      {
+                                        backgroundColor: isAccepted ? '#10B98120' : '#F59E0B20',
+                                        borderColor: isAccepted ? '#10B98140' : '#F59E0B40',
+                                      },
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.statusBadgeText,
+                                        {
+                                          color: isAccepted ? '#10B981' : '#F59E0B',
+                                          fontFamily: subtitleFont,
+                                        },
+                                      ]}
+                                    >
+                                      {isAccepted ? '✅ Confirmada' : '⏳ Pendiente'}
+                                    </Text>
+                                  </View>
+                                </View>
+
+                                {/* Caja de Detalles de la Quedada */}
+                                <View style={[styles.cardDetailsBox, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: palette.border }]}>
+                                  <View style={styles.detailRow}>
+                                    <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                      🏋️ Modalidad:
+                                    </Text>
+                                    <Text style={[styles.detailVal, { color: palette.text, fontFamily: titleFont }]}>
+                                      {inv.workoutType}
+                                    </Text>
+                                  </View>
+
+                                  <View style={styles.detailRow}>
+                                    <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                      📅 Fecha & Hora:
+                                    </Text>
+                                    <Text style={[styles.detailVal, { color: palette.text, fontFamily: bodyFont }]}>
+                                      {inv.date} a las {inv.time}
+                                    </Text>
+                                  </View>
+
+                                  {inv.location ? (
+                                    <View style={styles.detailRow}>
+                                      <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                        📍 Ubicación:
+                                      </Text>
+                                      <Text style={[styles.detailVal, { color: palette.text, fontFamily: bodyFont }]}>
+                                        {inv.location}
+                                      </Text>
+                                    </View>
+                                  ) : null}
+
+                                  {inv.note ? (
+                                    <View style={[styles.detailRow, { alignItems: 'flex-start', marginTop: 3 }]}>
+                                      <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                        💬 Nota:
+                                      </Text>
+                                      <Text style={[styles.detailVal, { color: palette.textSub, fontFamily: bodyFont, fontStyle: 'italic', flex: 1 }]}>
+                                        "{inv.note}"
+                                      </Text>
+                                    </View>
+                                  ) : null}
+                                </View>
+
+                                {/* Botones de Acción: Editar, Cancelar, Marcar Realizada */}
+                                <View style={styles.cardActionsRow}>
+                                  <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    onPress={() => setEditingInvite(inv)}
+                                    style={[styles.cardActionBtn, { backgroundColor: palette.isDark ? '#1E293B' : '#F1F5F9', borderColor: palette.border }]}
+                                  >
+                                    <Ionicons name="create-outline" size={15} color={palette.text} style={{ marginRight: 4 }} />
+                                    <Text style={[styles.cardActionBtnText, { color: palette.text, fontFamily: subtitleFont }]}>
+                                      Editar
+                                    </Text>
+                                  </TouchableOpacity>
+
+                                  <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    onPress={() => handleCancelInvite(inv)}
+                                    style={[styles.cardActionBtn, { backgroundColor: '#EF444415', borderColor: '#EF444430' }]}
+                                  >
+                                    <Ionicons name="close-circle-outline" size={15} color="#EF4444" style={{ marginRight: 4 }} />
+                                    <Text style={[styles.cardActionBtnText, { color: '#EF4444', fontFamily: subtitleFont }]}>
+                                      Cancelar
+                                    </Text>
+                                  </TouchableOpacity>
+
+                                  <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    onPress={() => handleCompleteInvite(inv)}
+                                    style={[styles.cardActionBtn, { backgroundColor: '#10B98120', borderColor: '#10B98150' }]}
+                                  >
+                                    <Ionicons name="checkmark-done" size={15} color="#10B981" style={{ marginRight: 4 }} />
+                                    <Text style={[styles.cardActionBtnText, { color: '#10B981', fontFamily: subtitleFont }]}>
+                                      Realizada
+                                    </Text>
+                                  </TouchableOpacity>
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+                    </>
+                  )}
+                </View>
+              )}
+
+              {/* 4. VISTA: HISTORIAL */}
+              {challengesSubTab === 'history' && (
+                <View style={styles.sectionWrap}>
+                  {historyChallenges.length === 0 && historyInvites.length === 0 ? (
+                    <View style={[styles.emptyBox, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+                      <Ionicons name="time-outline" size={44} color={palette.textSub} style={{ opacity: 0.5 }} />
+                      <Text style={[styles.emptyTitle, { color: palette.text, fontFamily: titleFont }]}>
+                        Sin historial disponible
+                      </Text>
+                      <Text style={[styles.emptySubtitle, { color: palette.textSub, fontFamily: bodyFont, textAlign: 'center' }]}>
+                        Los retos y quedadas finalizadas o canceladas aparecerán aquí.
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      {/* Historial de Retos */}
+                      {historyChallenges.length > 0 && (
+                        <View style={{ marginBottom: 18 }}>
+                          <View style={styles.groupHeaderRow}>
+                            <Ionicons name="trophy" size={16} color="#F59E0B" style={{ marginRight: 6 }} />
+                            <Text style={[styles.groupHeaderText, { color: palette.text, fontFamily: titleFont }]}>
+                              Historial de Retos ({historyChallenges.length})
+                            </Text>
+                          </View>
+
+                          {historyChallenges.map((chal) => {
+                            const friendInfo = getFriendDetails(chal.friendId, chal.friendNickname, chal.friendName);
+                            const avatarSource = resolveAvatarSource(chal.friendAvatarUri || friendInfo.avatarUri);
+
+                            const isWon = chal.status === 'completed' && chal.winnerId === 'me';
+                            const isLost = chal.status === 'completed' && chal.winnerId && chal.winnerId !== 'me' && chal.winnerId !== 'tie';
+                            const isTie = chal.status === 'completed' && chal.winnerId === 'tie';
+                            const isCancelled = chal.status === 'cancelled';
+                            const isDeclined = chal.status === 'declined';
+
+                            let outcomeLabel = 'Finalizado';
+                            let outcomeColor = palette.textSub;
+                            let outcomeBg = `${palette.textSub}20`;
+                            let outcomeEmoji = '🏁';
+
+                            if (isWon) {
+                              outcomeLabel = '¡VICTORIA! (+50 XP)';
+                              outcomeColor = '#10B981';
+                              outcomeBg = '#10B98120';
+                              outcomeEmoji = '🏆';
+                            } else if (isLost) {
+                              outcomeLabel = 'DERROTA (-25 XP)';
+                              outcomeColor = '#EF4444';
+                              outcomeBg = '#EF444420';
+                              outcomeEmoji = '💀';
+                            } else if (isTie) {
+                              outcomeLabel = 'EMPATE (+15 XP)';
+                              outcomeColor = '#F59E0B';
+                              outcomeBg = '#F59E0B20';
+                              outcomeEmoji = '🤝';
+                            } else if (isCancelled) {
+                              outcomeLabel = 'CANCELADO';
+                              outcomeColor = palette.textSub;
+                              outcomeBg = palette.isDark ? '#1E293B' : '#E2E8F0';
+                              outcomeEmoji = '🚫';
+                            } else if (isDeclined) {
+                              outcomeLabel = 'RECHAZADO';
+                              outcomeColor = '#EF4444';
+                              outcomeBg = '#EF444415';
+                              outcomeEmoji = '❌';
+                            }
+
+                            return (
+                              <View
+                                key={chal.id}
+                                style={[
+                                  styles.historyCard,
+                                  {
+                                    backgroundColor: palette.cardBg,
+                                    borderColor: palette.border,
+                                  },
+                                ]}
+                              >
+                                <View style={[styles.historyBanner, { backgroundColor: outcomeBg, borderColor: `${outcomeColor}40` }]}>
+                                  <Text style={styles.historyEmoji}>{outcomeEmoji}</Text>
+                                  <Text style={[styles.historyBannerText, { color: outcomeColor, fontFamily: titleFont }]}>
+                                    {outcomeLabel}
+                                  </Text>
+                                </View>
+
+                                <View style={styles.historyBody}>
+                                  <View style={styles.cardHeaderRow}>
+                                    <View style={styles.cardHeaderLeft}>
+                                      {avatarSource ? (
+                                        <Image source={avatarSource} style={styles.cardAvatar} resizeMode="cover" />
+                                      ) : (
+                                        <View style={[styles.cardAvatarPlaceholder, { backgroundColor: friendInfo.color }]}>
+                                          <Text style={styles.cardAvatarInitials}>{friendInfo.initials}</Text>
+                                        </View>
+                                      )}
+                                      <View style={{ marginLeft: 10, flex: 1 }}>
+                                        <Text style={[styles.cardFriendName, { color: palette.text, fontFamily: titleFont }]} numberOfLines={1}>
+                                          {friendInfo.name}
+                                        </Text>
+                                        <Text style={[styles.cardFriendNick, { color: palette.textSub, fontFamily: bodyFont }]} numberOfLines={1}>
+                                          {friendInfo.nickname}
+                                        </Text>
+                                      </View>
+                                    </View>
+                                    <Text style={[styles.historyDateText, { color: palette.textSub, fontFamily: bodyFont }]}>
+                                      {chal.details.targetDate}
+                                    </Text>
+                                  </View>
+
+                                  <View style={[styles.cardDetailsBox, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: palette.border, marginTop: 10 }]}>
+                                    <View style={styles.detailRow}>
+                                      <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                        🎯 Reto:
+                                      </Text>
+                                      <Text style={[styles.detailVal, { color: palette.text, fontFamily: titleFont }]}>
+                                        {chal.details.variableLabel} {chal.details.muscleOrExercise ? `· ${chal.details.muscleOrExercise}` : ''}
+                                      </Text>
+                                    </View>
+
+                                    {(chal.myScore || chal.opponentScore) && (
+                                      <View style={styles.detailRow}>
+                                        <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                          📊 Resultado:
+                                        </Text>
+                                        <Text style={[styles.detailVal, { color: outcomeColor, fontFamily: dataFont }]}>
+                                          Tú: {chal.myScore || '—'}  vs  Rival: {chal.opponentScore || '—'}
+                                        </Text>
+                                      </View>
+                                    )}
+                                  </View>
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+
+                      {/* Historial de Quedadas */}
+                      {historyInvites.length > 0 && (
+                        <View style={{ marginBottom: 18 }}>
+                          <View style={styles.groupHeaderRow}>
+                            <Ionicons name="barbell" size={16} color="#3B82F6" style={{ marginRight: 6 }} />
+                            <Text style={[styles.groupHeaderText, { color: palette.text, fontFamily: titleFont }]}>
+                              Historial de Quedadas ({historyInvites.length})
+                            </Text>
+                          </View>
+
+                          {historyInvites.map((inv) => {
+                            const friendInfo = getFriendDetails(inv.friendId, inv.friendNickname, inv.friendName);
+                            const avatarSource = resolveAvatarSource(inv.friendAvatarUri || friendInfo.avatarUri);
+
+                            const isCompleted = inv.status === 'completed';
+                            const isCancelled = inv.status === 'cancelled';
+                            const isDeclined = inv.status === 'declined';
+
+                            let outcomeLabel = 'Completada';
+                            let outcomeColor = '#3B82F6';
+                            let outcomeBg = '#3B82F620';
+                            let outcomeEmoji = '🏋️‍♂️';
+
+                            if (isCompleted) {
+                              outcomeLabel = 'QUEDADA REALIZADA (+40 XP)';
+                              outcomeColor = '#3B82F6';
+                              outcomeBg = '#3B82F620';
+                              outcomeEmoji = '🏋️‍♂️';
+                            } else if (isCancelled) {
+                              outcomeLabel = 'QUEDADA CANCELADA';
+                              outcomeColor = palette.textSub;
+                              outcomeBg = palette.isDark ? '#1E293B' : '#E2E8F0';
+                              outcomeEmoji = '🚫';
+                            } else if (isDeclined) {
+                              outcomeLabel = 'INVITACIÓN RECHAZADA';
+                              outcomeColor = '#EF4444';
+                              outcomeBg = '#EF444415';
+                              outcomeEmoji = '❌';
+                            }
+
+                            return (
+                              <View
+                                key={inv.id}
+                                style={[
+                                  styles.historyCard,
+                                  {
+                                    backgroundColor: palette.cardBg,
+                                    borderColor: palette.border,
+                                  },
+                                ]}
+                              >
+                                <View style={[styles.historyBanner, { backgroundColor: outcomeBg, borderColor: `${outcomeColor}40` }]}>
+                                  <Text style={styles.historyEmoji}>{outcomeEmoji}</Text>
+                                  <Text style={[styles.historyBannerText, { color: outcomeColor, fontFamily: titleFont }]}>
+                                    {outcomeLabel}
+                                  </Text>
+                                </View>
+
+                                <View style={styles.historyBody}>
+                                  <View style={styles.cardHeaderRow}>
+                                    <View style={styles.cardHeaderLeft}>
+                                      {avatarSource ? (
+                                        <Image source={avatarSource} style={styles.cardAvatar} resizeMode="cover" />
+                                      ) : (
+                                        <View style={[styles.cardAvatarPlaceholder, { backgroundColor: friendInfo.color }]}>
+                                          <Text style={styles.cardAvatarInitials}>{friendInfo.initials}</Text>
+                                        </View>
+                                      )}
+                                      <View style={{ marginLeft: 10, flex: 1 }}>
+                                        <Text style={[styles.cardFriendName, { color: palette.text, fontFamily: titleFont }]} numberOfLines={1}>
+                                          {friendInfo.name}
+                                        </Text>
+                                        <Text style={[styles.cardFriendNick, { color: palette.textSub, fontFamily: bodyFont }]} numberOfLines={1}>
+                                          {friendInfo.nickname}
+                                        </Text>
+                                      </View>
+                                    </View>
+                                    <Text style={[styles.historyDateText, { color: palette.textSub, fontFamily: bodyFont }]}>
+                                      {inv.date}
+                                    </Text>
+                                  </View>
+
+                                  <View style={[styles.cardDetailsBox, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: palette.border, marginTop: 10 }]}>
+                                    <View style={styles.detailRow}>
+                                      <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                        🏋️ Tipo:
+                                      </Text>
+                                      <Text style={[styles.detailVal, { color: palette.text, fontFamily: titleFont }]}>
+                                        {inv.workoutType}
+                                      </Text>
+                                    </View>
+                                    <View style={styles.detailRow}>
+                                      <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                        ⏰ Hora:
+                                      </Text>
+                                      <Text style={[styles.detailVal, { color: palette.text, fontFamily: bodyFont }]}>
+                                        {inv.time}
+                                      </Text>
+                                    </View>
+                                    {inv.location ? (
+                                      <View style={styles.detailRow}>
+                                        <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                                          📍 Ubicación:
+                                        </Text>
+                                        <Text style={[styles.detailVal, { color: palette.text, fontFamily: bodyFont }]}>
+                                          {inv.location}
+                                        </Text>
+                                      </View>
+                                    ) : null}
+                                  </View>
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+                    </>
+                  )}
+                </View>
+              )}
+            </View>
+          )}
         </ScrollView>
 
         {/* ==========================================================
@@ -1068,6 +2206,93 @@ export function FriendsModal({
           />
         )}
 
+        {/* ==========================================================
+            POPUP 6: EDITAR RETO ACTIVO
+        ========================================================== */}
+        {editingChallenge && (
+          <EditChallengeModal
+            visible={!!editingChallenge}
+            challenge={editingChallenge}
+            onClose={() => setEditingChallenge(null)}
+            onSave={(updates) => {
+              updateChallenge(editingChallenge.id, updates);
+              setEditingChallenge(null);
+              showAlert(
+                '¡Reto Actualizado! ✏️',
+                'Los cambios en las condiciones del reto han sido guardados.',
+                'success'
+              );
+            }}
+            c1={c1}
+            c2={c2}
+            palette={palette}
+            titleFont={titleFont}
+            subtitleFont={subtitleFont}
+            bodyFont={bodyFont}
+            dataFont={dataFont}
+          />
+        )}
+
+        {/* ==========================================================
+            POPUP 7: EDITAR QUEDADA / INVITACIÓN ACTIVA
+        ========================================================== */}
+        {editingInvite && (
+          <EditWorkoutInviteModal
+            visible={!!editingInvite}
+            invite={editingInvite}
+            onClose={() => setEditingInvite(null)}
+            onSave={(updates) => {
+              updateWorkoutInvite(editingInvite.id, updates);
+              setEditingInvite(null);
+              showAlert(
+                '¡Invitación Actualizada! ✏️',
+                'Los detalles del entrenamiento conjunto han sido guardados.',
+                'success'
+              );
+            }}
+            c1={c1}
+            c2={c2}
+            palette={palette}
+            titleFont={titleFont}
+            subtitleFont={subtitleFont}
+            bodyFont={bodyFont}
+            dataFont={dataFont}
+          />
+        )}
+
+        {/* ==========================================================
+            POPUP 8: RESOLVER RESULTADO DE RETO
+        ========================================================== */}
+        {resolvingChallenge && (
+          <ResolveChallengeModal
+            visible={!!resolvingChallenge}
+            challenge={resolvingChallenge}
+            onClose={() => setResolvingChallenge(null)}
+            onResolve={(winnerId, mScore, oppScore) => {
+              completeChallenge(resolvingChallenge.id, winnerId, mScore, oppScore);
+              setResolvingChallenge(null);
+              const isWinner = winnerId === 'me';
+              const isTie = winnerId === 'tie';
+              showAlert(
+                isWinner ? '¡Victoria Épica! 🏆' : (isTie ? '¡Empate Técnico! 🤝' : '¡Reto Concluido! ⚔️'),
+                isWinner
+                  ? `¡Felicidades! Has superado a ${resolvingChallenge.friendName} en ${resolvingChallenge.details.variableLabel}. Has ganado +50 XP.`
+                  : (isTie
+                      ? `Ambos han igualado en ${resolvingChallenge.details.variableLabel}. ¡Gran esfuerzo (+15 XP)!`
+                      : `${resolvingChallenge.friendName} se llevó la victoria esta vez. ¡A seguir entrenando para la revancha! (-25 XP).`),
+                isWinner ? 'success' : (isTie ? 'info' : 'flame')
+              );
+            }}
+            c1={c1}
+            c2={c2}
+            palette={palette}
+            titleFont={titleFont}
+            subtitleFont={subtitleFont}
+            bodyFont={bodyFont}
+            dataFont={dataFont}
+          />
+        )}
+
         {/* Modal de Alertas y Confirmaciones Estilizadas de Evolve */}
         <CustomAlertModal
           visible={alertConfig.visible}
@@ -1170,7 +2395,7 @@ function FriendProfileObserverModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
+      <View style={styles.centerModalBackdrop}>
         <View style={[styles.profileCardModal, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
           {/* Header con Indicador de Modo Observador y Avatar al lado izquierdo */}
           <View style={styles.profileHeader}>
@@ -1984,7 +3209,7 @@ function InviteWorkoutModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
+      <View style={styles.centerModalBackdrop}>
         <View style={[styles.inviteCardModal, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
           {/* Header */}
           <View style={styles.profileHeader}>
@@ -2421,7 +3646,7 @@ export function CalendarDatePickerModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
+      <View style={styles.centerModalBackdrop}>
         <View style={[styles.calendarModalCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
           <View style={styles.calendarHeaderRow}>
             <TouchableOpacity onPress={prevMonth} style={styles.calendarNavBtn} hitSlop={10}>
@@ -2593,7 +3818,7 @@ function ChallengeModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
+      <View style={styles.centerModalBackdrop}>
         <View style={[styles.challengeCardModal, { backgroundColor: palette.cardBg, borderColor: '#EF4444' }]}>
           {/* Header */}
           <View style={styles.profileHeader}>
@@ -3006,7 +4231,7 @@ function NotificationsModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
+      <View style={styles.centerModalBackdrop}>
         <View style={[styles.notificationsModalCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
           {/* Header */}
           <View style={styles.profileHeader}>
@@ -3551,7 +4776,7 @@ function PrivacySettingsModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
+      <View style={styles.centerModalBackdrop}>
         <View style={[styles.privacyModalCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
           <View style={styles.profileHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -3770,6 +4995,669 @@ function FriendOptionsActionModal({
           </TouchableOpacity>
         </TouchableOpacity>
       </TouchableOpacity>
+    </Modal>
+  );
+}
+
+
+/* ==========================================================
+   POPUP 6: EDITAR RETO ACTIVO
+========================================================== */
+function EditChallengeModal({
+  visible,
+  challenge,
+  onClose,
+  onSave,
+  c1,
+  c2,
+  palette,
+  titleFont,
+  subtitleFont,
+  bodyFont,
+  dataFont,
+}: {
+  visible: boolean;
+  challenge: FriendChallenge;
+  onClose: () => void;
+  onSave: (updates: Partial<FriendChallenge>) => void;
+  c1: string;
+  c2: string;
+  palette: ColorPalette;
+  titleFont?: string;
+  subtitleFont?: string;
+  bodyFont?: string;
+  dataFont?: string;
+}) {
+  const dateSuggestions = useMemo(() => getTrainingDateSuggestions(), []);
+  const [selectedDate, setSelectedDate] = useState(challenge.details.targetDate);
+  const [customDate, setCustomDate] = useState('');
+  const [selectedVariable, setSelectedVariable] = useState<ChallengeVariable>(
+    challenge.details.variableType || 'strength'
+  );
+  const [selectedMuscle, setSelectedMuscle] = useState(challenge.details.muscleOrExercise || 'Press de Banca');
+  const [customMuscle, setCustomMuscle] = useState('');
+  const [targetValue, setTargetValue] = useState(challenge.details.targetValue || '');
+  const [message, setMessage] = useState(challenge.details.message || '');
+
+  const CHALLENGE_VARIABLES: { id: ChallengeVariable; label: string; icon: any; desc: string }[] = [
+    { id: 'strength', label: 'Fuerza / PR', icon: 'barbell', desc: 'Compara 1RM o peso máximo' },
+    { id: 'calories', label: 'Calorías quemadas', icon: 'flame', desc: 'Compara gasto calórico en la fecha' },
+    { id: 'total_weight', label: 'Volumen total (kg)', icon: 'speedometer', desc: 'Compara tonelaje total acumulado' },
+    { id: 'time_running', label: 'Running / Cardio', icon: 'stopwatch', desc: 'Compara tiempo o resistencia' },
+    { id: 'streak', label: 'Racha de días', icon: 'calendar', desc: 'Compara constancia y días activos' },
+    { id: 'weekly_volume', label: 'Volumen Semanal', icon: 'stats-chart', desc: 'Compara volumen en toda la semana' },
+  ];
+
+  const handleSave = () => {
+    const finalDate = customDate.trim() || selectedDate;
+    const varItem = CHALLENGE_VARIABLES.find((v) => v.id === selectedVariable);
+    const finalExercise =
+      selectedVariable === 'strength' || selectedVariable === 'total_weight'
+        ? (customMuscle.trim() || selectedMuscle)
+        : undefined;
+
+    onSave({
+      details: {
+        ...challenge.details,
+        targetDate: finalDate,
+        variableType: selectedVariable,
+        variableLabel: varItem?.label || challenge.details.variableLabel,
+        muscleOrExercise: finalExercise,
+        targetValue: targetValue.trim() || undefined,
+        message: message.trim() || undefined,
+      },
+    });
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.centerModalBackdrop}>
+        <View style={[styles.modalContentCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+          {/* Header */}
+          <View style={styles.modalHeaderRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.modalTitleText, { color: palette.text, fontFamily: titleFont }]}>
+                Editar Reto 1 vs 1 ✏️
+              </Text>
+              <Text style={[styles.modalSubtitleText, { color: palette.textSub, fontFamily: bodyFont }]}>
+                Duelo contra {challenge.friendName}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={onClose} hitSlop={10} style={styles.modalCloseBtn}>
+              <Ionicons name="close" size={22} color={palette.textSub} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 520 }}>
+            {/* Variable a medir */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont }]}>
+              Variable de Competición
+            </Text>
+            <View style={styles.variablesGrid}>
+              {CHALLENGE_VARIABLES.map((v) => {
+                const isSelected = selectedVariable === v.id;
+                return (
+                  <TouchableOpacity
+                    key={v.id}
+                    onPress={() => setSelectedVariable(v.id)}
+                    style={[
+                      styles.variableChipBtn,
+                      {
+                        backgroundColor: isSelected ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
+                        borderColor: isSelected ? c1 : palette.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons name={v.icon} size={15} color={isSelected ? '#FFF' : palette.textSub} style={{ marginRight: 6 }} />
+                    <Text style={[styles.variableChipText, { color: isSelected ? '#FFF' : palette.text, fontFamily: subtitleFont }]}>
+                      {v.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Ejercicio (si aplica fuerza o volumen) */}
+            {(selectedVariable === 'strength' || selectedVariable === 'total_weight') && (
+              <View style={{ marginTop: 12 }}>
+                <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont }]}>
+                  Ejercicio Objetivo
+                </Text>
+                <TextInput
+                  value={customMuscle}
+                  onChangeText={setCustomMuscle}
+                  placeholder="Ej: Press de Banca Plano, Sentadilla..."
+                  placeholderTextColor={palette.textSub}
+                  style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC' }]}
+                />
+              </View>
+            )}
+
+            {/* Fecha objetivo */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 14 }]}>
+              Fecha Límite del Reto
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
+              {dateSuggestions.map((sug) => {
+                const isSelected = selectedDate === sug.dateStr && !customDate;
+                return (
+                  <TouchableOpacity
+                    key={sug.index}
+                    onPress={() => {
+                      setSelectedDate(sug.dateStr);
+                      setCustomDate('');
+                    }}
+                    style={[
+                      styles.datePillBtn,
+                      {
+                        backgroundColor: isSelected ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
+                        borderColor: isSelected ? c1 : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.datePillLabel, { color: isSelected ? '#FFF' : palette.textSub }]}>{sug.label}</Text>
+                    <Text style={[styles.datePillDate, { color: isSelected ? '#FFF' : palette.text, fontFamily: subtitleFont }]}>
+                      {sug.dateStr.split(' de ')[0]}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <TextInput
+              value={customDate}
+              onChangeText={setCustomDate}
+              placeholder="O escribe otra fecha (ej: 25 de Noviembre)..."
+              placeholderTextColor={palette.textSub}
+              style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', marginTop: 8 }]}
+            />
+
+            {/* Marca Objetivo (Opcional) */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 14 }]}>
+              Marca o Meta a Superar (Opcional)
+            </Text>
+            <TextInput
+              value={targetValue}
+              onChangeText={setTargetValue}
+              placeholder="Ej: 130 kg / 10 km / 800 kcal..."
+              placeholderTextColor={palette.textSub}
+              style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC' }]}
+            />
+
+            {/* Mensaje motivacional */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 14 }]}>
+              Mensaje o Condiciones del Reto
+            </Text>
+            <TextInput
+              value={message}
+              onChangeText={setMessage}
+              placeholder="Ej: A ver quién levanta más peso el viernes 💪..."
+              placeholderTextColor={palette.textSub}
+              multiline
+              numberOfLines={2}
+              style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', height: 60, textAlignVertical: 'top' }]}
+            />
+          </ScrollView>
+
+          {/* Botones */}
+          <View style={styles.modalFooterRow}>
+            <TouchableOpacity onPress={onClose} style={[styles.modalCancelBtn, { borderColor: palette.border }]}>
+              <Text style={[styles.modalCancelBtnText, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                Cancelar
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={handleSave} style={[styles.modalSaveBtn, { backgroundColor: c1 }]}>
+              <Ionicons name="save-outline" size={16} color="#FFF" style={{ marginRight: 6 }} />
+              <Text style={[styles.modalSaveBtnText, { fontFamily: subtitleFont }]}>
+                Guardar Cambios
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/* ==========================================================
+   POPUP 7: EDITAR QUEDADA / INVITACIÓN DE ENTRENO
+========================================================== */
+function EditWorkoutInviteModal({
+  visible,
+  invite,
+  onClose,
+  onSave,
+  c1,
+  c2,
+  palette,
+  titleFont,
+  subtitleFont,
+  bodyFont,
+  dataFont,
+}: {
+  visible: boolean;
+  invite: WorkoutInvite;
+  onClose: () => void;
+  onSave: (updates: Partial<WorkoutInvite>) => void;
+  c1: string;
+  c2: string;
+  palette: ColorPalette;
+  titleFont?: string;
+  subtitleFont?: string;
+  bodyFont?: string;
+  dataFont?: string;
+}) {
+  const dateSuggestions = useMemo(() => getTrainingDateSuggestions(), []);
+  const [selectedDate, setSelectedDate] = useState(invite.date);
+  const [customDate, setCustomDate] = useState('');
+
+  // Parse time
+  const parseTime = (timeStr: string) => {
+    let h = 6;
+    let m = 30;
+    let p: 'AM' | 'PM' = 'PM';
+    if (timeStr) {
+      const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+      if (match) {
+        h = parseInt(match[1], 10);
+        m = parseInt(match[2], 10);
+        if (match[3]) p = match[3].toUpperCase() as 'AM' | 'PM';
+        else if (h >= 12) {
+          p = 'PM';
+          if (h > 12) h -= 12;
+        } else {
+          p = 'AM';
+          if (h === 0) h = 12;
+        }
+      }
+    }
+    return { h: h > 12 ? 12 : (h < 1 ? 1 : h), m, p };
+  };
+
+  const initialTime = useMemo(() => parseTime(invite.time), [invite.time]);
+  const [hour, setHour] = useState(initialTime.h);
+  const [minute, setMinute] = useState(initialTime.m);
+  const [period, setPeriod] = useState<'AM' | 'PM'>(initialTime.p);
+
+  const [selectedType, setSelectedType] = useState(invite.workoutType || 'Pesas / Fuerza');
+  const [location, setLocation] = useState(invite.location || '');
+  const [note, setNote] = useState(invite.note || '');
+
+  const incrementHour = () => setHour((prev) => (prev >= 12 ? 1 : prev + 1));
+  const decrementHour = () => setHour((prev) => (prev <= 1 ? 12 : prev - 1));
+  const incrementMinute = () => setMinute((prev) => (prev >= 55 ? 0 : prev + 5));
+  const decrementMinute = () => setMinute((prev) => (prev <= 0 ? 55 : prev - 5));
+
+  const formattedTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${period}`;
+
+  const handleSave = () => {
+    const finalDate = customDate.trim() || selectedDate;
+    onSave({
+      workoutType: selectedType,
+      date: finalDate,
+      time: formattedTime,
+      location: location.trim() || undefined,
+      note: note.trim() || undefined,
+    });
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.centerModalBackdrop}>
+        <View style={[styles.modalContentCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+          {/* Header */}
+          <View style={styles.modalHeaderRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.modalTitleText, { color: palette.text, fontFamily: titleFont }]}>
+                Editar Quedada de Entreno 🏋️‍♂️
+              </Text>
+              <Text style={[styles.modalSubtitleText, { color: palette.textSub, fontFamily: bodyFont }]}>
+                Sesión junto a {invite.friendName}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={onClose} hitSlop={10} style={styles.modalCloseBtn}>
+              <Ionicons name="close" size={22} color={palette.textSub} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 520 }}>
+            {/* Modalidad de Entreno */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont }]}>
+              Tipo de Entrenamiento
+            </Text>
+            <View style={styles.variablesGrid}>
+              {WORKOUT_TYPES.map((t) => {
+                const isSelected = selectedType.includes(t.label) || selectedType === t.label;
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    onPress={() => setSelectedType(t.label)}
+                    style={[
+                      styles.variableChipBtn,
+                      {
+                        backgroundColor: isSelected ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
+                        borderColor: isSelected ? c1 : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 14, marginRight: 6 }}>{t.emoji}</Text>
+                    <Text style={[styles.variableChipText, { color: isSelected ? '#FFF' : palette.text, fontFamily: subtitleFont }]}>
+                      {t.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Fecha */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 14 }]}>
+              Fecha de la Sesión
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
+              {dateSuggestions.map((sug) => {
+                const isSelected = selectedDate === sug.dateStr && !customDate;
+                return (
+                  <TouchableOpacity
+                    key={sug.index}
+                    onPress={() => {
+                      setSelectedDate(sug.dateStr);
+                      setCustomDate('');
+                    }}
+                    style={[
+                      styles.datePillBtn,
+                      {
+                        backgroundColor: isSelected ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
+                        borderColor: isSelected ? c1 : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.datePillLabel, { color: isSelected ? '#FFF' : palette.textSub }]}>{sug.label}</Text>
+                    <Text style={[styles.datePillDate, { color: isSelected ? '#FFF' : palette.text, fontFamily: subtitleFont }]}>
+                      {sug.dateStr.split(' de ')[0]}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <TextInput
+              value={customDate}
+              onChangeText={setCustomDate}
+              placeholder="O escribe otra fecha..."
+              placeholderTextColor={palette.textSub}
+              style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', marginTop: 8 }]}
+            />
+
+            {/* Selector de Hora Interactivo */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 14 }]}>
+              Hora del Entrenamiento: {formattedTime}
+            </Text>
+            <View style={[styles.timeSelectorCard, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: palette.border }]}>
+              {/* Horas */}
+              <View style={styles.timeStepperCol}>
+                <TouchableOpacity onPress={incrementHour} style={styles.timeArrowBtn}>
+                  <Ionicons name="chevron-up" size={18} color={palette.text} />
+                </TouchableOpacity>
+                <Text style={[styles.timeDigitText, { color: palette.text, fontFamily: dataFont }]}>
+                  {String(hour).padStart(2, '0')}
+                </Text>
+                <TouchableOpacity onPress={decrementHour} style={styles.timeArrowBtn}>
+                  <Ionicons name="chevron-down" size={18} color={palette.text} />
+                </TouchableOpacity>
+              </View>
+
+              <Text style={[styles.timeColonText, { color: palette.text }]}>:</Text>
+
+              {/* Minutos */}
+              <View style={styles.timeStepperCol}>
+                <TouchableOpacity onPress={incrementMinute} style={styles.timeArrowBtn}>
+                  <Ionicons name="chevron-up" size={18} color={palette.text} />
+                </TouchableOpacity>
+                <Text style={[styles.timeDigitText, { color: palette.text, fontFamily: dataFont }]}>
+                  {String(minute).padStart(2, '0')}
+                </Text>
+                <TouchableOpacity onPress={decrementMinute} style={styles.timeArrowBtn}>
+                  <Ionicons name="chevron-down" size={18} color={palette.text} />
+                </TouchableOpacity>
+              </View>
+
+              {/* Periodo AM / PM */}
+              <TouchableOpacity
+                onPress={() => setPeriod((p) => (p === 'AM' ? 'PM' : 'AM'))}
+                style={[styles.periodBtn, { backgroundColor: `${c1}20`, borderColor: `${c1}50` }]}
+              >
+                <Text style={[styles.periodBtnText, { color: c1, fontFamily: subtitleFont }]}>{period}</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Ubicación */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 14 }]}>
+              Lugar o Gimnasio (Opcional)
+            </Text>
+            <TextInput
+              value={location}
+              onChangeText={setLocation}
+              placeholder="Ej: SmartFit Las Palmas, Gym Central..."
+              placeholderTextColor={palette.textSub}
+              style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC' }]}
+            />
+
+            {/* Nota */}
+            <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 14 }]}>
+              Notas para tu compañero (Opcional)
+            </Text>
+            <TextInput
+              value={note}
+              onChangeText={setNote}
+              placeholder="Ej: Llevar straps y agua para la sesión..."
+              placeholderTextColor={palette.textSub}
+              style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC' }]}
+            />
+          </ScrollView>
+
+          {/* Botones */}
+          <View style={styles.modalFooterRow}>
+            <TouchableOpacity onPress={onClose} style={[styles.modalCancelBtn, { borderColor: palette.border }]}>
+              <Text style={[styles.modalCancelBtnText, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                Cancelar
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={handleSave} style={[styles.modalSaveBtn, { backgroundColor: c1 }]}>
+              <Ionicons name="save-outline" size={16} color="#FFF" style={{ marginRight: 6 }} />
+              <Text style={[styles.modalSaveBtnText, { fontFamily: subtitleFont }]}>
+                Guardar Cambios
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/* ==========================================================
+   POPUP 8: RESOLVER RETO (DECLARAR GANADOR Y MARCADOR)
+========================================================== */
+function ResolveChallengeModal({
+  visible,
+  challenge,
+  onClose,
+  onResolve,
+  c1,
+  c2,
+  palette,
+  titleFont,
+  subtitleFont,
+  bodyFont,
+  dataFont,
+}: {
+  visible: boolean;
+  challenge: FriendChallenge;
+  onClose: () => void;
+  onResolve: (winnerId: string, myScore?: string, opponentScore?: string) => void;
+  c1: string;
+  c2: string;
+  palette: ColorPalette;
+  titleFont?: string;
+  subtitleFont?: string;
+  bodyFont?: string;
+  dataFont?: string;
+}) {
+  const [selectedOutcome, setSelectedOutcome] = useState<'me' | 'opponent' | 'tie'>('me');
+  const [myScore, setMyScore] = useState('');
+  const [opponentScore, setOpponentScore] = useState('');
+
+  const handleConfirm = () => {
+    const winnerId = selectedOutcome === 'me' ? 'me' : (selectedOutcome === 'opponent' ? challenge.friendId : 'tie');
+    onResolve(winnerId, myScore.trim() || undefined, opponentScore.trim() || undefined);
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.centerModalBackdrop}>
+        <View style={[styles.modalContentCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+          {/* Header */}
+          <View style={styles.modalHeaderRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.modalTitleText, { color: palette.text, fontFamily: titleFont }]}>
+                Finalizar Reto ⚔️
+              </Text>
+              <Text style={[styles.modalSubtitleText, { color: palette.textSub, fontFamily: bodyFont }]}>
+                {challenge.details.variableLabel} vs {challenge.friendName}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={onClose} hitSlop={10} style={styles.modalCloseBtn}>
+              <Ionicons name="close" size={22} color={palette.textSub} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Opciones de Resultado */}
+          <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 4 }]}>
+            ¿Quién se llevó la victoria?
+          </Text>
+
+          <View style={{ gap: 10, marginTop: 8 }}>
+            {/* Yo gané */}
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setSelectedOutcome('me')}
+              style={[
+                styles.outcomeOptionBtn,
+                {
+                  backgroundColor: selectedOutcome === 'me' ? '#10B98125' : (palette.isDark ? '#0F172A' : '#F8FAFC'),
+                  borderColor: selectedOutcome === 'me' ? '#10B981' : palette.border,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 24, marginRight: 12 }}>🏆</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.outcomeOptionTitle, { color: selectedOutcome === 'me' ? '#10B981' : palette.text, fontFamily: titleFont }]}>
+                  ¡Gané Yo!
+                </Text>
+                <Text style={[styles.outcomeOptionSub, { color: palette.textSub, fontFamily: bodyFont }]}>
+                  Registra victoria en tu marcador (+50 XP)
+                </Text>
+              </View>
+              {selectedOutcome === 'me' && <Ionicons name="checkmark-circle" size={22} color="#10B981" />}
+            </TouchableOpacity>
+
+            {/* Ganó rival */}
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setSelectedOutcome('opponent')}
+              style={[
+                styles.outcomeOptionBtn,
+                {
+                  backgroundColor: selectedOutcome === 'opponent' ? '#EF444425' : (palette.isDark ? '#0F172A' : '#F8FAFC'),
+                  borderColor: selectedOutcome === 'opponent' ? '#EF4444' : palette.border,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 24, marginRight: 12 }}>💀</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.outcomeOptionTitle, { color: selectedOutcome === 'opponent' ? '#EF4444' : palette.text, fontFamily: titleFont }]}>
+                  Ganó {challenge.friendName}
+                </Text>
+                <Text style={[styles.outcomeOptionSub, { color: palette.textSub, fontFamily: bodyFont }]}>
+                  Registra derrota en tu marcador (-25 XP)
+                </Text>
+              </View>
+              {selectedOutcome === 'opponent' && <Ionicons name="checkmark-circle" size={22} color="#EF4444" />}
+            </TouchableOpacity>
+
+            {/* Empate */}
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setSelectedOutcome('tie')}
+              style={[
+                styles.outcomeOptionBtn,
+                {
+                  backgroundColor: selectedOutcome === 'tie' ? '#F59E0B25' : (palette.isDark ? '#0F172A' : '#F8FAFC'),
+                  borderColor: selectedOutcome === 'tie' ? '#F59E0B' : palette.border,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 24, marginRight: 12 }}>🤝</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.outcomeOptionTitle, { color: selectedOutcome === 'tie' ? '#F59E0B' : palette.text, fontFamily: titleFont }]}>
+                  Empate Técnico
+                </Text>
+                <Text style={[styles.outcomeOptionSub, { color: palette.textSub, fontFamily: bodyFont }]}>
+                  Misma marca para ambos (+15 XP)
+                </Text>
+              </View>
+              {selectedOutcome === 'tie' && <Ionicons name="checkmark-circle" size={22} color="#F59E0B" />}
+            </TouchableOpacity>
+          </View>
+
+          {/* Marcas alcanzadas (Opcional) */}
+          <Text style={[styles.inputSectionLabel, { color: palette.text, fontFamily: subtitleFont, marginTop: 16 }]}>
+            Marcas registradas (Opcional)
+          </Text>
+
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.inputSubLabel, { color: palette.textSub, fontFamily: bodyFont }]}>Tu marca:</Text>
+              <TextInput
+                value={myScore}
+                onChangeText={setMyScore}
+                placeholder="Ej: 120 kg"
+                placeholderTextColor={palette.textSub}
+                style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC' }]}
+              />
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.inputSubLabel, { color: palette.textSub, fontFamily: bodyFont }]}>Marca de {challenge.friendName}:</Text>
+              <TextInput
+                value={opponentScore}
+                onChangeText={setOpponentScore}
+                placeholder="Ej: 115 kg"
+                placeholderTextColor={palette.textSub}
+                style={[styles.modalTextInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC' }]}
+              />
+            </View>
+          </View>
+
+          {/* Botones */}
+          <View style={[styles.modalFooterRow, { marginTop: 22 }]}>
+            <TouchableOpacity onPress={onClose} style={[styles.modalCancelBtn, { borderColor: palette.border }]}>
+              <Text style={[styles.modalCancelBtnText, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                Cancelar
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={handleConfirm} style={[styles.modalSaveBtn, { backgroundColor: c1 }]}>
+              <Ionicons name="trophy" size={16} color="#FFF" style={{ marginRight: 6 }} />
+              <Text style={[styles.modalSaveBtnText, { fontFamily: subtitleFont }]}>
+                Confirmar Resultado
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
     </Modal>
   );
 }
@@ -5137,4 +7025,503 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+
+  // Selector Doble de Variante Principal (Comunidad vs Retos & Quedadas)
+  mainVariantRow: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  mainVariantTrack: {
+    flexDirection: 'row',
+    borderRadius: 14,
+    padding: 3,
+  },
+  mainVariantBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    borderRadius: 11,
+  },
+  mainVariantBtnActive: {
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  mainVariantBtnText: {
+    fontSize: 13,
+  },
+  mainVariantBadge: {
+    minWidth: 19,
+    height: 19,
+    borderRadius: 9.5,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 5,
+    marginLeft: 6,
+  },
+  mainVariantBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+
+  // Retos & Quedadas View Container
+  challengesContainer: {
+    paddingBottom: 24,
+  },
+
+  // Scoreboard Marcador
+  scoreboardContainer: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  scoreboardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  scoreboardTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  scoreboardBadgeTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  scoreboardBadgeTagText: {
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  scoreboardSubtitle: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+
+  // Filter Chips Scroll
+  friendFilterRowWrap: {
+    marginBottom: 14,
+  },
+  friendChipsScroll: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  friendChipItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  friendChipAvatar: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    marginRight: 6,
+  },
+  friendChipAvatarPlaceholder: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 6,
+  },
+  friendChipAvatarInitials: {
+    color: '#FFF',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  friendChipText: {
+    fontSize: 12,
+  },
+
+  // Scoreboard 4-Grid
+  scoreboardGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  scoreTile: {
+    flex: 1,
+    minWidth: '45%',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  scoreTileTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  scoreTileEmoji: {
+    fontSize: 20,
+  },
+  scorePillBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  scorePillBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  scoreTileValue: {
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  scoreTileLabel: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+
+  // Subtabs Vigentes vs Historial
+  subTabSelectorRow: {
+    flexDirection: 'row',
+    borderRadius: 14,
+    padding: 3,
+    marginBottom: 16,
+  },
+  subTabBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    borderRadius: 11,
+  },
+  subTabBtnActive: {
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  subTabBtnText: {
+    fontSize: 12.5,
+  },
+
+  // Cards Vigentes
+  groupHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+    marginTop: 4,
+  },
+  groupHeaderText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  activeCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    marginBottom: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  cardHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 8,
+  },
+  cardAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+  },
+  cardAvatarPlaceholder: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardAvatarInitials: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  cardFriendName: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  cardFriendNick: {
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  statusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  statusBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  cardDetailsBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    marginTop: 10,
+    gap: 5,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  detailKey: {
+    fontSize: 11.5,
+  },
+  detailVal: {
+    fontSize: 12,
+  },
+  cardActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+  },
+  cardActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  cardActionBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+
+  // Cards Historial
+  historyCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    marginBottom: 12,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  historyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+    gap: 6,
+  },
+  historyEmoji: {
+    fontSize: 14,
+  },
+  historyBannerText: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  historyBody: {
+    padding: 12,
+  },
+  historyDateText: {
+    fontSize: 11,
+  },
+
+  primaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  primaryActionBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+
+  // Modal styles for Edit & Resolve
+  centerModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 30,
+  },
+  modalContentCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 18,
+    maxHeight: '90%',
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 5,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  modalTitleText: {
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  modalSubtitleText: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  modalCloseBtn: {
+    padding: 4,
+  },
+  inputSectionLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  inputSubLabel: {
+    fontSize: 11,
+    marginBottom: 4,
+  },
+  variablesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  variableChipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  variableChipText: {
+    fontSize: 11.5,
+  },
+  datePillBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  datePillLabel: {
+    fontSize: 9.5,
+    fontWeight: '700',
+  },
+  datePillDate: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  modalTextInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+  },
+  timeSelectorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 8,
+    gap: 12,
+  },
+  timeStepperCol: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  timeArrowBtn: {
+    padding: 4,
+  },
+  timeDigitText: {
+    fontSize: 20,
+    fontWeight: '900',
+    minWidth: 28,
+    textAlign: 'center',
+  },
+  timeColonText: {
+    fontSize: 20,
+    fontWeight: '900',
+  },
+  modalFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 16,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  modalSaveBtn: {
+    flex: 2,
+    flexDirection: 'row',
+    paddingVertical: 11,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSaveBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  outcomeOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  outcomeOptionTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  outcomeOptionSub: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+
 });

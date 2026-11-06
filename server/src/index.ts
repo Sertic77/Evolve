@@ -2180,6 +2180,67 @@ app.post('/api/workouts/invite/:id/respond', authMiddleware, async (req: Authent
   }
 });
 
+// CANCELAR INVITACIÓN DE ENTRENAMIENTO
+app.post('/api/workouts/invite/:id/cancel', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ error: 'No autenticado' });
+
+    const { id } = req.params;
+    const invite = await prisma.workoutInvitation.findUnique({ where: { id } });
+    if (!invite) return res.status(404).json({ error: 'Invitación no encontrada.' });
+
+    if (invite.senderId !== userId && invite.receiverId !== userId) {
+      return res.status(403).json({ error: 'No autorizado para cancelar esta invitación.' });
+    }
+
+    const updated = await prisma.workoutInvitation.update({
+      where: { id },
+      data: { status: 'cancelled' },
+    });
+
+    return res.json({ success: true, invitation: updated });
+  } catch (error) {
+    console.error('Error en /api/workouts/invite/:id/cancel:', error);
+    return res.status(500).json({ error: 'Error al cancelar invitación.' });
+  }
+});
+
+// EDITAR INVITACIÓN DE ENTRENAMIENTO
+app.patch('/api/workouts/invite/:id', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ error: 'No autenticado' });
+
+    const { id } = req.params;
+    const { targetDate, targetTime, workoutType, muscleDivision, location, note } = req.body;
+
+    const invite = await prisma.workoutInvitation.findUnique({ where: { id } });
+    if (!invite) return res.status(404).json({ error: 'Invitación no encontrada.' });
+
+    if (invite.senderId !== userId) {
+      return res.status(403).json({ error: 'Sólo el remitente puede editar los detalles de la invitación.' });
+    }
+
+    const updated = await prisma.workoutInvitation.update({
+      where: { id },
+      data: {
+        ...(targetDate ? { targetDate } : {}),
+        ...(targetTime ? { targetTime } : {}),
+        ...(workoutType ? { workoutType } : {}),
+        ...(muscleDivision !== undefined ? { muscleDivision } : {}),
+        ...(location !== undefined ? { location } : {}),
+        ...(note !== undefined ? { note } : {}),
+      },
+    });
+
+    return res.json({ success: true, invitation: updated });
+  } catch (error) {
+    console.error('Error en PATCH /api/workouts/invite/:id:', error);
+    return res.status(500).json({ error: 'Error al actualizar invitación.' });
+  }
+});
+
 // 9. ENVIAR RETO (DUELO 1 VS 1)
 app.post('/api/challenges', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -2325,6 +2386,66 @@ app.post('/api/challenges/:id/respond', authMiddleware, async (req: Authenticate
   } catch (error) {
     console.error('Error en /api/challenges/:id/respond:', error);
     return res.status(500).json({ error: 'Error al responder reto.' });
+  }
+});
+
+// CANCELAR RETO
+app.post('/api/challenges/:id/cancel', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ error: 'No autenticado' });
+
+    const { id } = req.params;
+    const challenge = await prisma.challenge.findUnique({ where: { id } });
+    if (!challenge) return res.status(404).json({ error: 'Reto no encontrado.' });
+
+    if (challenge.senderId !== userId && challenge.receiverId !== userId) {
+      return res.status(403).json({ error: 'No autorizado para cancelar este reto.' });
+    }
+
+    const updated = await prisma.challenge.update({
+      where: { id },
+      data: { status: 'cancelled' },
+    });
+
+    return res.json({ success: true, challenge: updated });
+  } catch (error) {
+    console.error('Error en /api/challenges/:id/cancel:', error);
+    return res.status(500).json({ error: 'Error al cancelar reto.' });
+  }
+});
+
+// EDITAR RETO
+app.patch('/api/challenges/:id', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ error: 'No autenticado' });
+
+    const { id } = req.params;
+    const { targetDate, variableType, variableLabel, muscleOrExercise, message } = req.body;
+
+    const challenge = await prisma.challenge.findUnique({ where: { id } });
+    if (!challenge) return res.status(404).json({ error: 'Reto no encontrado.' });
+
+    if (challenge.senderId !== userId) {
+      return res.status(403).json({ error: 'Sólo el creador puede editar los detalles del reto.' });
+    }
+
+    const updated = await prisma.challenge.update({
+      where: { id },
+      data: {
+        ...(targetDate ? { targetDate } : {}),
+        ...(variableType ? { variableType } : {}),
+        ...(variableLabel ? { variableLabel } : {}),
+        ...(muscleOrExercise !== undefined ? { muscleOrExercise } : {}),
+        ...(message !== undefined ? { message } : {}),
+      },
+    });
+
+    return res.json({ success: true, challenge: updated });
+  } catch (error) {
+    console.error('Error en PATCH /api/challenges/:id:', error);
+    return res.status(500).json({ error: 'Error al actualizar reto.' });
   }
 });
 
