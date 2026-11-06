@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useRef, useEffect } from 'react';
+﻿import React, { useMemo, useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { C, GRADIENTS, registerThemeSheet, getPaletteColorWithAlpha } from './theme';
+import { CustomAlertModal, useCustomAlert } from './CustomAlertModal';
 import {
   useStore,
   dateKey,
@@ -289,6 +290,7 @@ function DayLog({
   const { ingredients, savedMeals, setDayMeals, upsertSavedMeal, activePaletteId, customPalettes } = useStore();
   const palette = getActivePalette({ activePaletteId, customPalettes });
   const [pickModalOpen, setPickModalOpen] = useState(false);
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
 
   const setMeals = (m: MealBlock[]) => setDayMeals(dayKey, m);
 
@@ -299,20 +301,23 @@ function DayLog({
   const handleSaveBlockAsRecipe = (block: MealBlock) => {
     const validItems = block.items.filter((it) => it.ingredientId && it.grams > 0);
     if (validItems.length === 0) {
-      Alert.alert(
-        'Comida sin alimentos',
+      showAlert(
+        'Comida sin alimentos âš ï¸',
         'Agrega al menos un ingrediente con su cantidad antes de guardarla como receta.',
+        'warning'
       );
       return;
     }
+    const blockName = block.name.trim() || 'Comida guardada';
     upsertSavedMeal({
       id: uid(),
-      name: block.name.trim() || 'Comida guardada',
+      name: blockName,
       items: validItems.map((it) => ({ ...it, id: uid() })),
     });
-    Alert.alert(
-      '¡Comida guardada!',
-      `"${block.name.trim() || 'Comida guardada'}" ya está en tus recetas guardadas para usarla en cualquier día.`,
+    showAlert(
+      'Â¡Comida guardada! ðŸ²',
+      `"${blockName}" ya estÃ¡ en tus recetas guardadas para usarla en cualquier dÃ­a.`,
+      'success'
     );
   };
 
@@ -461,6 +466,18 @@ function DayLog({
           </Pressable>
         </Pressable>
       </Modal>
+
+      {/* Modal de Alertas Estilizadas */}
+      <CustomAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        icon={alertConfig.icon}
+        buttons={alertConfig.buttons}
+        onClose={hideAlert}
+        palette={palette}
+      />
     </View>
   );
 }

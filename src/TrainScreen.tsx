@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+﻿import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -20,6 +20,7 @@ import Svg, { Path, Circle, Defs, LinearGradient as SvgGradient, Stop, Line } fr
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { C, GRADIENTS, fmt, registerThemeSheet, getPaletteColorWithAlpha } from './theme';
+import { CustomAlertModal, useCustomAlert } from './CustomAlertModal';
 import {
   useStore,
   dateKey,
@@ -2337,9 +2338,11 @@ function ExerciseFormModal({
     );
   }, [exercise]);
 
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
+
   const handleSave = () => {
     if (!name.trim()) {
-      Alert.alert('Nombre requerido', 'Por favor ingresa un nombre para el ejercicio.');
+      showAlert('Nombre requerido âš ï¸', 'Por favor ingresa un nombre para el ejercicio.', 'warning');
       return;
     }
     onSave({ id: exercise.id, name: name.trim(), muscleGroup, type: exerciseType });
@@ -2508,6 +2511,16 @@ function ExerciseFormModal({
           </View>
         </KeyboardAvoidingView>
       </View>
+
+      <CustomAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        icon={alertConfig.icon}
+        buttons={alertConfig.buttons}
+        onClose={hideAlert}
+      />
     </Modal>
   );
 }

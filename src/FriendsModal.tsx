@@ -34,6 +34,7 @@ import {
 } from './store';
 import { getServerUrl, apiGetFriendRequests, apiGetUserFullProfile } from './api';
 import { syncSocialFromDatabase, flushPendingSync } from './syncService';
+import { CustomAlertModal, CustomAlertButton, useCustomAlert } from './CustomAlertModal';
 
 /* ==========================================================
    TIPOS DE ENTRENAMIENTO & GRUPOS MUSCULARES
@@ -348,12 +349,16 @@ export function FriendsModal({
   const highestStreak = friends.length > 0 ? Math.max(...friends.map((f) => f.streak)) : 0;
   const activeTodayCount = friends.filter((f) => f.todayWorkout && !f.todayWorkout.includes('Descanso')).length;
 
+  // Sistema estilizado de alertas de Evolve
+  const { alertConfig, showAlert, hideAlert, setAlertConfig } = useCustomAlert();
+
   // Enviar solicitud de amistad (espera respuesta y validación del otro usuario)
   const handleSendRequest = (user: FriendUser) => {
     sendFriendRequestTo(user);
-    Alert.alert(
+    showAlert(
       '¡Solicitud Enviada! 🤝',
-      `Le has enviado una solicitud de amistad a ${user.name} (${user.nickname}). Debe aceptarla para que aparezca en tu lista de amigos.`
+      `Le has enviado una solicitud de amistad a ${user.name} (${user.nickname}). Debe aceptarla para que aparezca en tu lista de amigos.`,
+      'friend'
     );
   };
 
@@ -887,14 +892,17 @@ export function FriendsModal({
             friend={selectedFriendForInvite}
             onClose={() => setSelectedFriendForInvite(null)}
             onSend={(inviteData) => {
+              const friendName = selectedFriendForInvite.name;
+              const friendNickname = selectedFriendForInvite.nickname;
               sendWorkoutInvite(inviteData);
               setSelectedFriendForInvite(null);
               setTimeout(() => {
                 syncSocialFromDatabase();
               }, 400);
-              Alert.alert(
+              showAlert(
                 '¡Invitación Enviada! 🚀',
-                `Has invitado a ${selectedFriendForInvite.name} (${selectedFriendForInvite.nickname}) a entrenar ${inviteData.workoutType} el ${inviteData.date} a las ${inviteData.time}. Le llegará a sus notificaciones.`
+                `Has invitado a ${friendName} (${friendNickname}) a entrenar ${inviteData.workoutType} el ${inviteData.date} a las ${inviteData.time}. Le llegará a sus notificaciones.`,
+                'rocket'
               );
             }}
             c1={c1}
@@ -919,42 +927,36 @@ export function FriendsModal({
               setTimeout(() => {
                 syncSocialFromDatabase();
               }, 350);
-              Alert.alert('¡Nuevo Amigo Agregado! 🎉', 'Ahora son amigos. Puedes observar sus métricas e invitarlo a entrenar.');
             }}
             onRejectFriend={(notifId) => {
               rejectFriendRequest(notifId);
               setTimeout(() => {
                 syncSocialFromDatabase();
               }, 350);
-              Alert.alert('Solicitud Rechazada', 'Has rechazado la solicitud de amistad.');
             }}
             onAcceptWorkout={(notifId) => {
               respondWorkoutInvite(notifId, true);
               setTimeout(() => {
                 syncSocialFromDatabase();
               }, 350);
-              Alert.alert('¡Entrenamiento Aceptado! 🏋️‍♂️', 'La sesión conjunta quedó confirmada.');
             }}
             onRejectWorkout={(notifId) => {
               respondWorkoutInvite(notifId, false);
               setTimeout(() => {
                 syncSocialFromDatabase();
               }, 350);
-              Alert.alert('Invitación Declinada', 'Has declinado la invitación a entrenar.');
             }}
             onAcceptChallenge={(notifId) => {
               respondChallenge(notifId, true);
               setTimeout(() => {
                 syncSocialFromDatabase();
               }, 350);
-              Alert.alert('¡Reto Aceptado! ⚔️🔥', '¡Que empiece el duelo! Lo darás todo en el entrenamiento.');
             }}
             onRejectChallenge={(notifId) => {
               respondChallenge(notifId, false);
               setTimeout(() => {
                 syncSocialFromDatabase();
               }, 350);
-              Alert.alert('Reto Declinado', 'Has declinado el reto.');
             }}
             onMarkAllAsRead={markNotificationsAsRead}
             c1={c1}
@@ -980,9 +982,10 @@ export function FriendsModal({
               setTimeout(() => {
                 syncSocialFromDatabase();
               }, 400);
-              Alert.alert(
+              showAlert(
                 '¡Reto Enviado! ⚔️',
-                `Has desafiado a ${challengeData.friendName} (${challengeData.friendNickname}) a competir en ${challengeData.details.variableLabel}. ¡Le llegará la notificación para aceptar el reto!`
+                `Has desafiado a ${challengeData.friendName} (${challengeData.friendNickname}) a competir en ${challengeData.details.variableLabel}. ¡Le llegará la notificación para aceptar el reto!`,
+                'flame'
               );
             }}
             c1={c1}
@@ -1004,6 +1007,14 @@ export function FriendsModal({
             privacySettings={privacySettings}
             onUpdatePrivacy={(newSettings) => updatePrivacySettings(newSettings)}
             onClose={() => setShowPrivacyModal(false)}
+            onSaved={() => {
+              setShowPrivacyModal(false);
+              showAlert(
+                '¡Ajustes Guardados! 🛡️',
+                'Tu configuración de privacidad se ha actualizado correctamente.',
+                'success'
+              );
+            }}
             c1={c1}
             c2={c2}
             palette={palette}
@@ -1022,26 +1033,33 @@ export function FriendsModal({
             friend={friendForMenu}
             onClose={() => setFriendForMenu(null)}
             onRemove={(friendToRemove) => {
-              Alert.alert(
-                '¿Eliminar de mis amigos? ⚠️',
-                `¿Estás seguro de que deseas eliminar a ${friendToRemove.name} (${friendToRemove.nickname})? Dejarán de estar conectados y no verán su actividad compartida.`,
-                [
-                  { text: 'Cancelar', style: 'cancel' },
-                  {
-                    text: 'Sí, eliminar',
-                    style: 'destructive',
-                    onPress: () => {
-                      removeFriend(friendToRemove.id || friendToRemove.nickname);
-                      setFriendForMenu(null);
-                      syncSocialFromDatabase();
-                      Alert.alert(
-                        'Amigo eliminado 🗑️',
-                        `${friendToRemove.name} ha sido eliminado de tu lista de amigos.`
-                      );
+              setFriendForMenu(null);
+              setTimeout(() => {
+                showAlert(
+                  '¿Eliminar de mis amigos? ⚠️',
+                  `¿Estás seguro de que deseas eliminar a ${friendToRemove.name} (${friendToRemove.nickname})? Dejarán de estar conectados y no verán su actividad compartida.`,
+                  'delete',
+                  [
+                    { text: 'Cancelar', style: 'cancel' },
+                    {
+                      text: 'Sí, eliminar',
+                      style: 'destructive',
+                      onPress: () => {
+                        hideAlert();
+                        removeFriend(friendToRemove.id || friendToRemove.nickname);
+                        syncSocialFromDatabase();
+                        setTimeout(() => {
+                          showAlert(
+                            'Amigo eliminado 🗑️',
+                            `${friendToRemove.name} ha sido eliminado de tu lista de amigos.`,
+                            'delete'
+                          );
+                        }, 250);
+                      },
                     },
-                  },
-                ]
-              );
+                  ]
+                );
+              }, 200);
             }}
             palette={palette}
             titleFont={titleFont}
@@ -1049,6 +1067,21 @@ export function FriendsModal({
             bodyFont={bodyFont}
           />
         )}
+
+        {/* Modal de Alertas y Confirmaciones Estilizadas de Evolve */}
+        <CustomAlertModal
+          visible={alertConfig.visible}
+          title={alertConfig.title}
+          message={alertConfig.message}
+          type={alertConfig.type}
+          icon={alertConfig.icon}
+          buttons={alertConfig.buttons}
+          onClose={hideAlert}
+          palette={palette}
+          titleFont={titleFont}
+          subtitleFont={subtitleFont}
+          bodyFont={bodyFont}
+        />
       </View>
     </Modal>
   );
@@ -1479,11 +1512,11 @@ function FriendProfileObserverModal({
                               <Text style={[styles.prWeightText, { color: friendPrimary, fontFamily: dataFont }]}>
                                 {pr.weight} kg
                               </Text>
-                              {pr.reps && (
+                              {typeof pr.reps === 'number' && pr.reps > 0 ? (
                                 <Text style={[styles.prRepsText, { color: palette.textSub, fontFamily: bodyFont }]}>
                                   x{pr.reps} reps
                                 </Text>
-                              )}
+                              ) : null}
                             </View>
                           </View>
                         ))}
@@ -1535,13 +1568,16 @@ function FriendProfileObserverModal({
                             </Text>
                           </View>
                           <View style={styles.exerciseChipsRow}>
-                            {w.exercises.map((ex) => (
-                              <View key={ex} style={[styles.exerciseMiniChip, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
-                                <Text style={[styles.exerciseMiniChipText, { color: palette.text, fontFamily: bodyFont }]}>
-                                  {ex}
-                                </Text>
-                              </View>
-                            ))}
+                            {Array.isArray(w.exercises) && w.exercises.map((ex, exIdx) => {
+                              const exName = typeof ex === 'string' ? ex : ((ex as any)?.name || (ex as any)?.exercise || 'Ejercicio');
+                              return (
+                                <View key={`${exName}-${exIdx}`} style={[styles.exerciseMiniChip, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+                                  <Text style={[styles.exerciseMiniChipText, { color: palette.text, fontFamily: bodyFont }]}>
+                                    {exName}
+                                  </Text>
+                                </View>
+                              );
+                            })}
                           </View>
                         </View>
                       ))
@@ -1911,6 +1947,8 @@ function InviteWorkoutModal({
   const [location, setLocation] = useState('');
   const [note, setNote] = useState('');
 
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
+
   // Controles de flechas para hora
   const incrementHour = () => setHour((prev) => (prev >= 12 ? 1 : prev + 1));
   const decrementHour = () => setHour((prev) => (prev <= 1 ? 12 : prev - 1));
@@ -1929,7 +1967,7 @@ function InviteWorkoutModal({
         : selectedType;
 
     if (!finalDate) {
-      Alert.alert('Falta la fecha', 'Por favor selecciona o ingresa la fecha para entrenar.');
+      showAlert('Falta la fecha 📅', 'Por favor selecciona o ingresa la fecha para entrenar.', 'warning');
       return;
     }
 
@@ -2306,6 +2344,20 @@ function InviteWorkoutModal({
         subtitleFont={subtitleFont}
         bodyFont={bodyFont}
       />
+
+      <CustomAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        icon={alertConfig.icon}
+        buttons={alertConfig.buttons}
+        onClose={hideAlert}
+        palette={palette}
+        titleFont={titleFont}
+        subtitleFont={subtitleFont}
+        bodyFont={bodyFont}
+      />
     </Modal>
   );
 }
@@ -2500,6 +2552,8 @@ function ChallengeModal({
   const [customMuscle, setCustomMuscle] = useState('');
   const [message, setMessage] = useState('');
 
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
+
   const MUSCLE_FILTER_GROUPS = ['Todos', 'Pecho', 'Espalda', 'Piernas', 'Hombros', 'Brazos', 'Core', 'Calistenia', 'CrossFit'];
 
   const availableChallengeExercises = useMemo(() => {
@@ -2519,7 +2573,7 @@ function ChallengeModal({
   const handleSend = () => {
     const finalDate = selectedDateFormatted;
     if (!finalDate) {
-      Alert.alert('Falta la fecha', 'Por favor selecciona la fecha del reto.');
+      showAlert('Falta la fecha 📅', 'Por favor selecciona la fecha del reto.', 'warning');
       return;
     }
     const varItem = CHALLENGE_VARIABLES.find((v) => v.id === selectedVariable);
@@ -2869,6 +2923,20 @@ function ChallengeModal({
         subtitleFont={subtitleFont}
         bodyFont={bodyFont}
       />
+
+      <CustomAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        icon={alertConfig.icon}
+        buttons={alertConfig.buttons}
+        onClose={hideAlert}
+        palette={palette}
+        titleFont={titleFont}
+        subtitleFont={subtitleFont}
+        bodyFont={bodyFont}
+      />
     </Modal>
   );
 }
@@ -2909,6 +2977,7 @@ function NotificationsModal({
   bodyFont?: string;
 }) {
   const [activeTab, setActiveTab] = useState<'requests' | 'invites' | 'activity'>('requests');
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
 
   useEffect(() => {
     if (visible) {
@@ -3139,7 +3208,10 @@ function NotificationsModal({
                       <View style={styles.notifActionsRow}>
                         <TouchableOpacity
                           activeOpacity={0.8}
-                          onPress={() => onRejectFriend(req.id)}
+                          onPress={() => {
+                            onRejectFriend(req.id);
+                            showAlert('Solicitud Rechazada', 'Has rechazado la solicitud de amistad.', 'info');
+                          }}
                           style={[styles.notifRejectBtn, { borderColor: palette.border }]}
                         >
                           <Ionicons name="close-circle-outline" size={16} color="#EF4444" style={{ marginRight: 4 }} />
@@ -3148,7 +3220,10 @@ function NotificationsModal({
 
                         <TouchableOpacity
                           activeOpacity={0.85}
-                          onPress={() => onAcceptFriend(req.id)}
+                          onPress={() => {
+                            onAcceptFriend(req.id);
+                            showAlert('¡Nuevo Amigo Agregado! 🎉', 'Ahora son amigos. Puedes observar sus métricas e invitarlo a entrenar.', 'friend');
+                          }}
                           style={[styles.notifAcceptBtn, { backgroundColor: '#10B981' }]}
                         >
                           <Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" style={{ marginRight: 4 }} />
@@ -3211,12 +3286,12 @@ function NotificationsModal({
                             <Text style={[styles.inviteDetailLine, { color: palette.text, fontFamily: bodyFont }]}>
                               📅 Cuándo: {inv.workoutDetails.dateTime}
                             </Text>
-                            {inv.workoutDetails.location && (
+                            {Boolean(inv.workoutDetails.location) && (
                               <Text style={[styles.inviteDetailLine, { color: palette.text, fontFamily: bodyFont }]}>
                                 📍 Lugar: {inv.workoutDetails.location}
                               </Text>
                             )}
-                            {inv.workoutDetails.note && (
+                            {Boolean(inv.workoutDetails.note) && (
                               <Text style={[styles.inviteDetailNote, { color: palette.textSub, fontFamily: bodyFont }]}>
                                 "{inv.workoutDetails.note}"
                               </Text>
@@ -3228,7 +3303,10 @@ function NotificationsModal({
                         <View style={styles.notifActionsRow}>
                           <TouchableOpacity
                             activeOpacity={0.8}
-                            onPress={() => onRejectWorkout(inv.id)}
+                            onPress={() => {
+                              onRejectWorkout(inv.id);
+                              showAlert('Invitación Declinada', 'Has declinado la invitación a entrenar.', 'info');
+                            }}
                             style={[styles.notifRejectBtn, { borderColor: palette.border }]}
                           >
                             <Ionicons name="close-circle-outline" size={16} color="#EF4444" style={{ marginRight: 4 }} />
@@ -3237,7 +3315,10 @@ function NotificationsModal({
 
                           <TouchableOpacity
                             activeOpacity={0.85}
-                            onPress={() => onAcceptWorkout(inv.id)}
+                            onPress={() => {
+                              onAcceptWorkout(inv.id);
+                              showAlert('¡Entrenamiento Aceptado! 🏋️‍♂️', 'La sesión conjunta quedó confirmada.', 'flame');
+                            }}
                             style={[styles.notifAcceptBtn, { backgroundColor: c1 }]}
                           >
                             <Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" style={{ marginRight: 4 }} />
@@ -3288,7 +3369,7 @@ function NotificationsModal({
                                 {chal.challengeDetails.variableLabel}
                               </Text>
                             </Text>
-                            {chal.challengeDetails.muscleOrExercise && (
+                            {Boolean(chal.challengeDetails.muscleOrExercise) && (
                               <Text style={[styles.inviteDetailLine, { color: palette.text, fontFamily: bodyFont }]}>
                                 🏋️ Músculo/Ejercicio: <Text style={{ fontWeight: '800' }}>{chal.challengeDetails.muscleOrExercise}</Text>
                               </Text>
@@ -3302,7 +3383,7 @@ function NotificationsModal({
                                 Duelo 1 vs 1: +50 XP victoria / -25 XP derrota
                               </Text>
                             </View>
-                            {(chal.challengeDetails.message || chal.message) && (
+                            {Boolean(chal.challengeDetails.message || chal.message) && (
                               <Text style={[styles.inviteDetailNote, { color: palette.textSub, fontFamily: bodyFont, fontStyle: 'italic', marginTop: 4 }]}>
                                 "{chal.challengeDetails.message || chal.message}"
                               </Text>
@@ -3314,7 +3395,10 @@ function NotificationsModal({
                         <View style={styles.notifActionsRow}>
                           <TouchableOpacity
                             activeOpacity={0.8}
-                            onPress={() => onRejectChallenge(chal.id)}
+                            onPress={() => {
+                              onRejectChallenge(chal.id);
+                              showAlert('Reto Declinado', 'Has declinado el reto.', 'info');
+                            }}
                             style={[styles.notifRejectBtn, { borderColor: palette.border }]}
                           >
                             <Ionicons name="close-circle-outline" size={16} color="#EF4444" style={{ marginRight: 4 }} />
@@ -3323,7 +3407,10 @@ function NotificationsModal({
 
                           <TouchableOpacity
                             activeOpacity={0.85}
-                            onPress={() => onAcceptChallenge(chal.id)}
+                            onPress={() => {
+                              onAcceptChallenge(chal.id);
+                              showAlert('¡Reto Aceptado! ⚔️🔥', '¡Que empiece el duelo! Lo darás todo en el entrenamiento.', 'flame');
+                            }}
                             style={[styles.notifAcceptBtn, { backgroundColor: '#EF4444' }]}
                           >
                             <Ionicons name="flame" size={16} color="#FFFFFF" style={{ marginRight: 4 }} />
@@ -3379,10 +3466,23 @@ function NotificationsModal({
               </View>
             )}
 
-
           </ScrollView>
         </View>
       </View>
+
+      <CustomAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        icon={alertConfig.icon}
+        buttons={alertConfig.buttons}
+        onClose={hideAlert}
+        palette={palette}
+        titleFont={titleFont}
+        subtitleFont={subtitleFont}
+        bodyFont={bodyFont}
+      />
     </Modal>
   );
 }
@@ -3396,6 +3496,7 @@ function PrivacySettingsModal({
   privacySettings,
   onUpdatePrivacy,
   onClose,
+  onSaved,
   c1,
   c2,
   palette,
@@ -3407,6 +3508,7 @@ function PrivacySettingsModal({
   privacySettings: SectionPrivacySettings;
   onUpdatePrivacy: (settings: Partial<SectionPrivacySettings>) => void;
   onClose: () => void;
+  onSaved?: () => void;
   c1: string;
   c2: string;
   palette: ColorPalette;
@@ -3531,8 +3633,11 @@ function PrivacySettingsModal({
             <TouchableOpacity
               activeOpacity={0.85}
               onPress={() => {
-                onClose();
-                Alert.alert('¡Ajustes Guardados! 🛡️', 'Tu configuración de privacidad se ha actualizado correctamente.');
+                if (onSaved) {
+                  onSaved();
+                } else {
+                  onClose();
+                }
               }}
               style={[styles.profileInviteBtn, { backgroundColor: c1, marginTop: 14 }]}
             >

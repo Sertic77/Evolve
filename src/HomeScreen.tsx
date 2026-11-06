@@ -22,6 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { fmt, getPaletteColorWithAlpha } from './theme';
 import { resolveAvatarSource } from './avatarUtils';
+import { CustomAlertModal, useCustomAlert, CustomAlertButton } from './CustomAlertModal';
 import {
   useStore,
   dateKey,
@@ -574,15 +575,16 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
   } = useStore();
 
   const [syncingManual, setSyncingManual] = useState(false);
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
 
   const handleManualSync = async () => {
     setSyncingManual(true);
     const res = await pushUserDataToDatabase();
     setSyncingManual(false);
     if (res.success) {
-      Alert.alert('Base de Datos Sincronizada', 'Toda tu información ha sido guardada en la base de datos con éxito.');
+      showAlert('Base de Datos Sincronizada ☁️', 'Toda tu información ha sido guardada en la base de datos con éxito.', 'success');
     } else {
-      Alert.alert('Error al guardar', res.error || 'No se pudo conectar con el servidor.');
+      showAlert('Error al sincronizar ⚠️', res.error || 'No se pudo conectar con el servidor.', 'error');
     }
   };
 
@@ -591,9 +593,9 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
     const res = await pullUserDataFromDatabase();
     setSyncingManual(false);
     if (res.success) {
-      Alert.alert('Datos Restaurados', 'Se cargaron los datos guardados en la base de datos.');
+      showAlert('Datos Restaurados ☁️', 'Se cargaron los datos guardados en la base de datos.', 'success');
     } else {
-      Alert.alert('Error al restaurar', res.error || 'No se pudo conectar con el servidor.');
+      showAlert('Error al restaurar ⚠️', res.error || 'No se pudo conectar con el servidor.', 'error');
     }
   };
 
@@ -604,13 +606,21 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
 
     const lastTime = lastSyncedAt ? `\nÚltimo guardado: ${lastSyncedAt}` : '';
 
-    Alert.alert(
-      'Base de Datos Evolve',
+    showAlert(
+      'Base de Datos Evolve ☁️',
       `${statusText}${lastTime}`,
+      'info',
       [
         { text: 'Cerrar', style: 'cancel' },
-        { text: 'Sincronizar Ahora', onPress: handleManualSync },
-      ],
+        {
+          text: 'Sincronizar Ahora',
+          style: 'default',
+          onPress: () => {
+            hideAlert();
+            handleManualSync();
+          },
+        },
+      ]
     );
   };
 
@@ -642,14 +652,22 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
 
   const handleLogout = () => {
     closeMenu();
-    Alert.alert('Cerrar Sesión', '¿Estás seguro de que deseas cerrar tu sesión en este dispositivo?', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Cerrar Sesión',
-        style: 'destructive',
-        onPress: () => logout(),
-      },
-    ]);
+    showAlert(
+      'Cerrar Sesión 🚪',
+      '¿Estás seguro de que deseas cerrar tu sesión en este dispositivo?',
+      'delete',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Cerrar Sesión',
+          style: 'destructive',
+          onPress: () => {
+            hideAlert();
+            logout();
+          },
+        },
+      ]
+    );
   };
 
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
@@ -1403,21 +1421,33 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
                 {friends.length > 0 ? (
                   <>
                     <View style={styles.friendsStackedRow}>
-                      {friends.slice(0, 3).map((f, i) => (
-                        <View
-                          key={f.id}
-                          style={[
-                            styles.friendMiniDot,
-                            {
-                              backgroundColor: f.color,
-                              marginLeft: i === 0 ? 0 : -8,
-                              borderColor: palette.cardBg,
-                            },
-                          ]}
-                        >
-                          <Text style={styles.friendMiniDotText}>{f.initials}</Text>
-                        </View>
-                      ))}
+                      {friends.slice(0, 3).map((f, i) => {
+                        const avatarSrc = resolveAvatarSource(f.avatarUri);
+                        return (
+                          <View
+                            key={f.id || f.nickname || i}
+                            style={[
+                              styles.friendMiniDot,
+                              {
+                                backgroundColor: f.color || c1,
+                                marginLeft: i === 0 ? 0 : -8,
+                                borderColor: palette.cardBg,
+                              },
+                            ]}
+                          >
+                            {avatarSrc ? (
+                              <Image
+                                source={avatarSrc}
+                                style={styles.friendMiniDotImg}
+                                resizeMode="cover"
+                                fadeDuration={0}
+                              />
+                            ) : (
+                              <Text style={styles.friendMiniDotText}>{f.initials}</Text>
+                            )}
+                          </View>
+                        );
+                      })}
                       <Text style={[styles.friendsActiveText, { color: palette.textSub, fontFamily: bodyFont }]}>
                         {friends.filter((f) => f.todayWorkout && !f.todayWorkout.includes('Descanso')).length} activos hoy
                       </Text>
@@ -2068,6 +2098,21 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
         subtitleFont={subtitleFont}
         bodyFont={bodyFont}
         dataFont={dataFont}
+      />
+
+      {/* Modal de Alertas y Notificaciones Estilizadas de Evolve */}
+      <CustomAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        icon={alertConfig.icon}
+        buttons={alertConfig.buttons}
+        onClose={hideAlert}
+        palette={palette}
+        titleFont={titleFont}
+        subtitleFont={subtitleFont}
+        bodyFont={bodyFont}
       />
     </View>
   );
@@ -2940,18 +2985,20 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
   } = useStore();
 
   const [syncLoading, setSyncLoading] = useState(false);
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
 
   const handleSyncNow = async () => {
     setSyncLoading(true);
     const res = await pushUserDataToDatabase();
     setSyncLoading(false);
     if (res.success) {
-      Alert.alert(
-        'Base de Datos Sincronizada',
+      showAlert(
+        'Base de Datos Sincronizada ☁️',
         'Todos tus entrenamientos, comidas, suplementos, fotos, medidas y ajustes se han respaldado en la base de datos.',
+        'success'
       );
     } else {
-      Alert.alert('Error al sincronizar', res.error || 'No se pudo conectar con el servidor.');
+      showAlert('Error al sincronizar ⚠️', res.error || 'No se pudo conectar con el servidor.', 'error');
     }
   };
 
@@ -2960,12 +3007,13 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
     const res = await pullUserDataFromDatabase();
     setSyncLoading(false);
     if (res.success) {
-      Alert.alert(
-        'Datos Restaurados',
+      showAlert(
+        'Datos Restaurados ☁️',
         `Se sincronizaron con éxito los registros almacenados en la base de datos (${res.count} categorías de datos).`,
+        'success'
       );
     } else {
-      Alert.alert('Error al descargar', res.error || 'No se pudo conectar con el servidor.');
+      showAlert('Error al descargar ⚠️', res.error || 'No se pudo conectar con el servidor.', 'error');
     }
   };
 
@@ -2979,17 +3027,23 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
   };
 
   const handleLogout = () => {
-    Alert.alert('Cerrar Sesión', '¿Estás seguro de que deseas cerrar tu sesión en este dispositivo?', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Cerrar Sesión',
-        style: 'destructive',
-        onPress: () => {
-          onClose();
-          logout();
+    showAlert(
+      'Cerrar Sesión 🚪',
+      '¿Estás seguro de que deseas cerrar tu sesión en este dispositivo?',
+      'delete',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Cerrar Sesión',
+          style: 'destructive',
+          onPress: () => {
+            hideAlert();
+            onClose();
+            logout();
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   // Creador de paleta nueva (mínimo 2 colores, hasta 5 colores, 2 por defecto)
@@ -4141,6 +4195,18 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
           }}
           palette={palette}
         />
+
+        {/* Modal de Alertas Estilizadas dentro de Configuración */}
+        <CustomAlertModal
+          visible={alertConfig.visible}
+          title={alertConfig.title}
+          message={alertConfig.message}
+          type={alertConfig.type}
+          icon={alertConfig.icon}
+          buttons={alertConfig.buttons}
+          onClose={hideAlert}
+          palette={palette}
+        />
       </View>
     </Modal>
   );
@@ -4970,6 +5036,12 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     justifyContent: 'center',
     alignItems: 'center',
+    overflow: 'hidden',
+  },
+  friendMiniDotImg: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
   },
   friendMiniDotText: {
     color: '#FFFFFF',
@@ -6851,6 +6923,8 @@ function GoalsModal({
   const [notes, setNotes] = useState('');
   const [autoFilledNotice, setAutoFilledNotice] = useState<string | null>(null);
 
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
+
   // Estados para la calculadora de calorías mínimas (Mifflin-St Jeor)
   const latestWeightFromLogs = Object.keys(weightLogs || {}).length > 0
     ? weightLogs[Object.keys(weightLogs).sort().pop()!]
@@ -7203,11 +7277,11 @@ function GoalsModal({
 
   const handleSaveGoal = () => {
     if (!goalTitle.trim()) {
-      Alert.alert('Falta información', 'Por favor ingresa un título o descripción para tu meta.');
+      showAlert('Falta información ⚠️', 'Por favor ingresa un título o descripción para tu meta.', 'warning');
       return;
     }
     if (!targetDate.trim()) {
-      Alert.alert('Falta fecha límite', 'Por favor define una fecha objetivo (ej. 2026-02-14).');
+      showAlert('Falta fecha límite 📅', 'Por favor define una fecha objetivo (ej. 2026-02-14).', 'warning');
       return;
     }
 
@@ -7260,7 +7334,7 @@ function GoalsModal({
         bodyPart: goalType === 'muscle' ? (selectedVariableKey as BodyPartKey) : undefined,
         calorieCalculation: calMetadata,
       });
-      Alert.alert('¡Meta Actualizada!', 'Tu meta se ha guardado correctamente.');
+      showAlert('¡Meta Actualizada! 🎯', 'Tu meta se ha guardado correctamente.', 'success');
     } else {
       onAddGoal({
         title: goalTitle.trim(),
@@ -7277,7 +7351,7 @@ function GoalsModal({
         bodyPart: goalType === 'muscle' ? (selectedVariableKey as BodyPartKey) : undefined,
         calorieCalculation: calMetadata,
       });
-      Alert.alert('¡Meta Creada!', 'Tu nuevo objetivo ha sido fijado. ¡A darlo todo!');
+      showAlert('¡Meta Creada! 🚀', 'Tu nuevo objetivo ha sido fijado. ¡A darlo todo!', 'success');
     }
 
     resetForm();
@@ -7285,12 +7359,20 @@ function GoalsModal({
   };
 
   const handleDelete = (id: string, title: string) => {
-    Alert.alert(
-      'Eliminar Meta',
+    showAlert(
+      'Eliminar Meta 🗑️',
       `¿Estás seguro de que deseas eliminar la meta "${title}"?`,
+      'delete',
       [
         { text: 'Cancelar', style: 'cancel' },
-        { text: 'Eliminar', style: 'destructive', onPress: () => onDeleteGoal(id) },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: () => {
+            hideAlert();
+            onDeleteGoal(id);
+          },
+        },
       ]
     );
   };
@@ -8191,6 +8273,21 @@ function GoalsModal({
           bodyFont={bodyFont}
         />
       </View>
+
+      {/* Modal de Alertas Estilizadas de Metas */}
+      <CustomAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        icon={alertConfig.icon}
+        buttons={alertConfig.buttons}
+        onClose={hideAlert}
+        palette={palette}
+        titleFont={titleFont}
+        subtitleFont={subtitleFont}
+        bodyFont={bodyFont}
+      />
     </Modal>
   );
 }
