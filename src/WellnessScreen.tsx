@@ -87,9 +87,7 @@ export default function WellnessScreen() {
   const bodyFont = getFontFamily(typography?.body || 'system');
   const dataFont = getFontFamily(typography?.data || 'system');
 
-  // Estado para Smartband & Sueño
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const syncSpinAnim = useRef(new Animated.Value(0)).current;
+  // Estado para Feedback de Guardado
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
   // Modal para Ajuste Manual de Sueño & Calorías
@@ -146,68 +144,6 @@ export default function WellnessScreen() {
   const lightPct = hasDataForDate ? Math.round((lightMinutes / totalPhaseMinutes) * 100) : 0;
   const remPct = hasDataForDate ? Math.round((remMinutes / totalPhaseMinutes) * 100) : 0;
   const awakePct = hasDataForDate ? Math.max(0, 100 - (deepPct + lightPct + remPct)) : 0;
-
-  const spinInterpolate = syncSpinAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
-
-  const handleSyncSmartband = () => {
-    if (isFutureDate) {
-      Alert.alert('Fecha Futura', 'No es posible sincronizar datos para una fecha que aún no ha ocurrido.');
-      return;
-    }
-    if (isSyncing) return;
-    setIsSyncing(true);
-    setSyncFeedback(null);
-
-    syncSpinAnim.setValue(0);
-    const spinLoop = Animated.loop(
-      Animated.timing(syncSpinAnim, {
-        toValue: 1,
-        duration: 900,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-    );
-    spinLoop.start();
-
-    setTimeout(() => {
-      spinLoop.stop();
-      syncSpinAnim.setValue(0);
-      setIsSyncing(false);
-
-      // Si ya existen datos guardados por el usuario para hoy, preservamos sus valores exactos
-      const existing = (sleepLogs && sleepLogs[key]) || SEED_SLEEP_LOGS[key];
-      const hours = existing?.hours ?? 7;
-      const minutes = existing?.minutes ?? 45;
-      const calories = existing?.activeCaloriesBurned ?? 520;
-      const steps = existing?.steps ?? 8430;
-      const hr = existing?.restingHeartRate ?? 58;
-
-      syncWatchData(key, {
-        hours,
-        minutes,
-        activeCaloriesBurned: calories,
-        steps,
-        restingHeartRate: hr,
-        sleepScore: existing?.sleepScore || 88,
-        deepSleepHours: existing?.deepSleepHours || 1.8,
-        lightSleepHours: existing?.lightSleepHours || 4.4,
-        remSleepHours: existing?.remSleepHours || 1.5,
-        awakeMinutes: existing?.awakeMinutes || 18,
-        qualityNote: existing?.qualityNote || 'Recuperación física óptima y ciclo de sueño profundo regular.',
-      });
-
-      setSyncFeedback(
-        `✓ Smartband sincronizada vía Apple Health: ${hours}h ${minutes}m de descanso y ${calories} kcal quemadas hoy.`,
-      );
-
-      setTimeout(() => {
-        setSyncFeedback(null);
-      }, 5000);
-    }, 1100);
-  };
 
   const openEditSleepModal = () => {
     if (isFutureDate) {
@@ -268,15 +204,15 @@ export default function WellnessScreen() {
       activeCaloriesBurned: cal,
       steps,
       restingHeartRate: hr,
-      syncedFromDevice: true,
-      deviceName: 'Xiaomi Smart Band (Apple Health)',
-      source: 'apple_health',
+      syncedFromDevice: false,
+      deviceName: 'Registro Manual',
+      source: 'manual',
       lastSyncedAt: timeStr,
-      qualityNote: 'Datos sincronizados con los valores de tu Smartband / Apple Health.',
+      qualityNote: 'Datos de descanso y gasto calórico registrados manualmente.',
     });
 
     setEditSleepModalOpen(false);
-    setSyncFeedback(`✓ Datos de Smartband guardados: ${h}h ${m}m y ${cal} kcal activas.`);
+    setSyncFeedback(`✓ Datos guardados: ${h}h ${m}m de descanso y ${cal} kcal activas.`);
     setTimeout(() => setSyncFeedback(null), 4000);
   };
 
@@ -298,6 +234,13 @@ export default function WellnessScreen() {
   const [alarmMinute, setAlarmMinute] = useState<number>(0);
   const [alarmHourText, setAlarmHourText] = useState<string>('08');
   const [alarmMinuteText, setAlarmMinuteText] = useState<string>('00');
+
+  useEffect(() => {
+    useStore.getState().setModalOpen(editSleepModalOpen || modalOpen || Boolean(alarmModalSupp));
+    return () => {
+      useStore.getState().setModalOpen(false);
+    };
+  }, [editSleepModalOpen, modalOpen, alarmModalSupp]);
   const [alarmPeriod, setAlarmPeriod] = useState<'AM' | 'PM'>('AM');
   const [selectedSoundId, setSelectedSoundId] = useState<string>('alarma-clasica');
   const [playingPreviewId, setPlayingPreviewId] = useState<string | null>(null);
@@ -600,9 +543,24 @@ export default function WellnessScreen() {
     triggerAlarmRinging(testSupp, selectedSoundId);
   };
 
+  const isSwitchingTabRef = useRef(false);
+  const handleScrollEndDrag = (event: any) => {
+    const offsetY = event.nativeEvent.contentOffset.y;
+    const velocityY = event.nativeEvent.velocity?.y || 0;
+    if ((offsetY < -32 || (offsetY <= 0 && velocityY < -0.28)) && !isSwitchingTabRef.current) {
+      isSwitchingTabRef.current = true;
+      setTab((prev) => (prev + 1) % 3);
+      setTimeout(() => {
+        isSwitchingTabRef.current = false;
+      }, 700);
+    }
+  };
+
   return (
     <View style={[wellnessStyles.rootContainer, { backgroundColor: palette.bg }]}>
       <ScrollView
+        onScrollEndDrag={handleScrollEndDrag}
+        scrollEventThrottle={16}
         contentContainerStyle={wellnessStyles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -648,7 +606,7 @@ export default function WellnessScreen() {
         >
           {tab === 0 ? (
             /* ==========================================================
-               PESTAÑA 1: SUEÑO & SMARTBAND SYNC (APPLE HEALTH)
+               PESTAÑA 1: REGISTRO MANUAL DE SUEÑO & CALORÍAS
             ========================================================== */
             <View style={{ marginTop: 4 }}>
               <DateSelector date={date} onChange={setDate} />
@@ -682,7 +640,7 @@ export default function WellnessScreen() {
                       Fecha Futura ({date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })})
                     </Text>
                     <Text style={[wellnessStyles.futureNoticeSubtitle, { color: palette.textSub, fontFamily: bodyFont }]}>
-                      No existen registros de sueño ni calorías todavía para esta fecha. Los datos se sincronizarán automáticamente desde tu Smartband / Apple Health una vez transcurra la noche.
+                      No existen registros de sueño ni calorías todavía para esta fecha. Podrás ingresarlos manualmente una vez transcurra el día.
                     </Text>
 
                     <Pressable
@@ -701,9 +659,9 @@ export default function WellnessScreen() {
                   </LinearGradient>
                 </View>
               ) : (
-                /* VISTA ACTIVA DE SUEÑO & SMARTBAND */
+                /* VISTA ACTIVA DE SUEÑO & CALORÍAS (ENTRADA MANUAL) */
                 <>
-                  {/* 1. Tarjeta de Conexión & Sincronización Smartband */}
+                  {/* 1. Tarjeta de Registro Manual de Sueño y Calorías */}
                   <View style={[wellnessStyles.smartbandCard, { borderColor: palette.border, backgroundColor: palette.cardBg }]}>
                     <LinearGradient
                       colors={
@@ -715,52 +673,51 @@ export default function WellnessScreen() {
                     >
                       <View style={wellnessStyles.smartbandHeaderRow}>
                         <View style={[wellnessStyles.smartbandIconBox, { backgroundColor: `${palette.primary}18` }]}>
-                          <Ionicons name="watch-outline" size={24} color={palette.primary} />
+                          <Ionicons name="create-outline" size={24} color={palette.primary} />
                         </View>
                         <View style={{ flex: 1, marginLeft: 12 }}>
                           <Text style={[wellnessStyles.smartbandTitle, { color: palette.text, fontFamily: titleFont }]}>
-                            Xiaomi Smart Band
+                            Registro de Sueño y Calorías
                           </Text>
                           <Text style={[wellnessStyles.smartbandSubtitle, { color: palette.textSub, fontFamily: subtitleFont }]}>
-                            Sincronizado vía Apple Health
+                            Ingreso manual diario
                           </Text>
                         </View>
 
                         <View style={[wellnessStyles.connectedBadge, { borderColor: `${palette.primary}40`, backgroundColor: `${palette.primary}12` }]}>
-                          <View style={[wellnessStyles.connectedDot, { backgroundColor: palette.primary }]} />
-                          <Text style={[wellnessStyles.connectedText, { color: palette.primary, fontFamily: subtitleFont }]}>
-                            Conectado
+                          <Ionicons name="pencil" size={11} color={palette.primary} />
+                          <Text style={[wellnessStyles.connectedText, { color: palette.primary, fontFamily: subtitleFont, marginLeft: 3 }]}>
+                            Manual
                           </Text>
                         </View>
                       </View>
 
-                      {/* Info de volcado */}
+                      {/* Info de registro */}
                       <View style={[wellnessStyles.syncMetaRow, { borderColor: palette.border }]}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                           <Ionicons name="time-outline" size={13} color={palette.textSub} />
                           <Text style={[wellnessStyles.syncMetaText, { color: palette.textSub, fontFamily: bodyFont }]}>
                             {currentSleep.lastSyncedAt
-                              ? `Último volcado: ${currentSleep.lastSyncedAt}`
-                              : 'Sin sincronizar aún para este día'}
+                              ? `Último registro: ${currentSleep.lastSyncedAt}`
+                              : (hasDataForDate ? 'Datos guardados' : 'Sin datos registrados aún para este día')}
                           </Text>
                         </View>
                         <View style={[wellnessStyles.healthKitPill, { backgroundColor: `${palette.secondary}15`, borderColor: `${palette.secondary}30` }]}>
-                          <Ionicons name="fitness-outline" size={12} color={palette.secondary} />
+                          <Ionicons name="person-outline" size={12} color={palette.secondary} />
                           <Text style={[wellnessStyles.healthKitPillText, { color: palette.secondary, fontFamily: dataFont }]}>
-                            Apple Health
+                            Entrada Manual
                           </Text>
                         </View>
                       </View>
 
-                      {/* Botón Principal de Sincronización */}
+                      {/* Botón Principal para Registrar / Editar Datos Manuales */}
                       <View style={{ gap: 8 }}>
                         <Pressable
                           style={({ pressed }) => [
                             wellnessStyles.syncNowBtn,
                             pressed && { transform: [{ scale: 0.98 }] },
                           ]}
-                          onPress={handleSyncSmartband}
-                          disabled={isSyncing}
+                          onPress={openEditSleepModal}
                         >
                           <LinearGradient
                             colors={[palette.primary, palette.secondary]}
@@ -768,28 +725,11 @@ export default function WellnessScreen() {
                             end={{ x: 1, y: 0 }}
                             style={wellnessStyles.syncNowBtnGradient}
                           >
-                            <Animated.View style={{ transform: [{ rotate: spinInterpolate }] }}>
-                              <Ionicons name="sync-outline" size={18} color="#FFFFFF" />
-                            </Animated.View>
+                            <Ionicons name="pencil-outline" size={18} color="#FFFFFF" />
                             <Text style={[wellnessStyles.syncNowBtnText, { fontFamily: titleFont }]}>
-                              {isSyncing ? 'Volcando datos de Apple Health...' : 'Sincronizar Smartband Ahora'}
+                              {hasDataForDate ? 'Editar Sueño y Calorías' : 'Registrar Sueño y Calorías'}
                             </Text>
                           </LinearGradient>
-                        </Pressable>
-
-                        {/* Botón Calibrar / Ingresar valores exactos de la app */}
-                        <Pressable
-                          style={({ pressed }) => [
-                            wellnessStyles.calibrateQuickBtn,
-                            { borderColor: palette.border, backgroundColor: palette.bg },
-                            pressed && { transform: [{ scale: 0.98 }] },
-                          ]}
-                          onPress={openEditSleepModal}
-                        >
-                          <Ionicons name="options-outline" size={14} color={palette.primary} />
-                          <Text style={[wellnessStyles.calibrateQuickBtnText, { color: palette.text, fontFamily: subtitleFont }]}>
-                            Ajustar valores exactos de mi Smartband
-                          </Text>
                         </Pressable>
                       </View>
 
@@ -978,14 +918,14 @@ export default function WellnessScreen() {
                             Sin registros de sueño para este día
                           </Text>
                           <Text style={{ fontSize: 12, color: palette.textSub, textAlign: 'center', marginTop: 4 }}>
-                            Pulsa "Sincronizar Smartband" arriba o registra las horas manualmente.
+                            Pulsa "Registrar Sueño y Calorías" arriba para agregar tus datos manualmente.
                           </Text>
                         </View>
                       )}
                     </LinearGradient>
                   </View>
 
-                  {/* 3. Tarjeta de Calorías Quemadas y Actividad del Reloj */}
+                  {/* 3. Tarjeta de Calorías Quemadas y Actividad */}
                   <View style={[wellnessStyles.burnedCaloriesCard, { borderColor: palette.border, backgroundColor: palette.cardBg }]}>
                     <LinearGradient
                       colors={
@@ -1005,15 +945,15 @@ export default function WellnessScreen() {
                               Calorías Quemadas
                             </Text>
                             <Text style={[wellnessStyles.sleepCardSubtitle, { color: palette.textSub, fontFamily: subtitleFont }]}>
-                              Gasto calórico activo registrado por la smartband
+                              Gasto calórico activo registrado manualmente
                             </Text>
                           </View>
                         </View>
 
                         <View style={[wellnessStyles.sourceDeviceBadge, { borderColor: `${palette.secondary}40`, backgroundColor: `${palette.secondary}12` }]}>
-                          <Ionicons name="watch" size={11} color={palette.secondary} />
-                          <Text style={[wellnessStyles.sourceDeviceBadgeText, { color: palette.secondary, fontFamily: subtitleFont }]}>
-                            Reloj
+                          <Ionicons name="pencil" size={11} color={palette.secondary} />
+                          <Text style={[wellnessStyles.sourceDeviceBadgeText, { color: palette.secondary, fontFamily: subtitleFont, marginLeft: 2 }]}>
+                            Manual
                           </Text>
                         </View>
                       </View>

@@ -74,6 +74,28 @@ export interface AuthResponse {
   };
 }
 
+export async function apiSendRegisterCode(payload: {
+  email: string;
+  nickname?: string;
+}): Promise<{
+  success: boolean;
+  message: string;
+  email: string;
+  verificationCode?: string;
+}> {
+  const res = await fetch(`${getServerUrl()}/api/auth/send-register-code`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'No fue posible enviar el código de verificación.');
+  }
+  return data;
+}
+
 export async function apiRegister(payload: {
   email: string;
   password: string;
@@ -83,6 +105,7 @@ export async function apiRegister(payload: {
   height?: number;
   birthDate?: string;
   age?: number;
+  verificationCode?: string;
 }): Promise<AuthResponse & { userProfile?: any }> {
   const res = await fetch(`${getServerUrl()}/api/auth/register`, {
     method: 'POST',
@@ -136,10 +159,15 @@ export async function apiResetPassword(payload: {
 
 export async function apiCheckNickname(
   nickname: string,
+  excludeUserId?: string,
 ): Promise<{ available: boolean; nickname?: string; error?: string; message?: string }> {
   try {
     const clean = encodeURIComponent(nickname.trim().replace('@', ''));
-    const res = await fetch(`${getServerUrl()}/api/auth/check-nickname?nickname=${clean}`, {
+    let url = `${getServerUrl()}/api/auth/check-nickname?nickname=${clean}`;
+    if (excludeUserId) {
+      url += `&excludeUserId=${encodeURIComponent(excludeUserId.trim())}`;
+    }
+    const res = await fetch(url, {
       method: 'GET',
     });
     const data = await res.json();

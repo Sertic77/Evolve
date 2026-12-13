@@ -15,10 +15,12 @@ import {
   RefreshControl,
   Animated,
   Easing,
+  PanResponder,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { resolveAvatarSource, prefetchImageUrls } from './avatarUtils';
+import { getPaletteColorWithAlpha } from './theme';
 import {
   useStore,
   FriendUser,
@@ -156,7 +158,25 @@ export function FriendsModal({
 
   // Estados locales
   const [mainVariant, setMainVariant] = useState<'community' | 'challenges'>('community');
+  const [mainVariantWidth, setMainVariantWidth] = useState(0);
+  const mainVariantSlideAnim = useRef(new Animated.Value(0)).current;
+
   const [challengesSubTab, setChallengesSubTab] = useState<'active' | 'history'>('active');
+  const [subTabWidth, setSubTabWidth] = useState(0);
+  const subTabSlideAnim = useRef(new Animated.Value(0)).current;
+
+  const [scoreboardMode, setScoreboardMode] = useState<'global' | 'individual'>('global');
+  const [scoreboardWidth, setScoreboardWidth] = useState(0);
+  const scoreboardSlideAnim = useRef(new Animated.Value(0)).current;
+
+  // Estados de acordeón para minimizar retos e invitaciones vigentes
+  const [retosCollapsed, setRetosCollapsed] = useState(false);
+  const [invitesCollapsed, setInvitesCollapsed] = useState(false);
+
+  // Estados de acordeón para minimizar retos e invitaciones en historial
+  const [historyRetosCollapsed, setHistoryRetosCollapsed] = useState(false);
+  const [historyInvitesCollapsed, setHistoryInvitesCollapsed] = useState(false);
+
   const [selectedScoreboardFriendId, setSelectedScoreboardFriendId] = useState<string>('all');
   const [editingChallenge, setEditingChallenge] = useState<FriendChallenge | null>(null);
   const [editingInvite, setEditingInvite] = useState<WorkoutInvite | null>(null);
@@ -178,6 +198,90 @@ export function FriendsModal({
   const tabSlideAnim = useRef(new Animated.Value(0)).current;
   const contentFadeAnim = useRef(new Animated.Value(1)).current;
   const contentSlideAnim = useRef(new Animated.Value(0)).current;
+
+  // Sincronizar estado de modal abierto para desactivar navegación entre pestañas en App.tsx
+  useEffect(() => {
+    if (visible) {
+      useStore.getState().setModalOpen(true);
+    } else {
+      useStore.getState().setModalOpen(false);
+    }
+    return () => {
+      useStore.getState().setModalOpen(false);
+    };
+  }, [visible]);
+
+  // Gesto de atrás para volver al home al deslizar de izquierda a derecha
+  const backPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: (_, gestureState) => {
+        const { dx, dy } = gestureState;
+        return dx > 20 && dx > Math.abs(dy) * 1.5;
+      },
+      onMoveShouldSetPanResponderCapture: (_, gestureState) => {
+        const { dx, dy } = gestureState;
+        return dx > 30 && dx > Math.abs(dy) * 1.8;
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        const { dx, vx } = gestureState;
+        if (dx > 45 || (dx > 25 && vx > 0.25)) {
+          useStore.getState().setModalOpen(false);
+          onClose(); // Volver al home
+        }
+      },
+      onPanResponderTerminate: () => {},
+    })
+  ).current;
+
+  // Gesto de scroll hacia arriba para alternar en el variant double button principal (Comunidad vs Retos e Invitaciones)
+  const handleScrollEndDrag = (e: any) => {
+    const offsetY = e.nativeEvent.contentOffset.y;
+    if (offsetY < -35) {
+      handleSwitchMainVariant(mainVariant === 'community' ? 'challenges' : 'community');
+    }
+  };
+
+  const handleSwitchMainVariant = (newVariant: 'community' | 'challenges') => {
+    if (newVariant === mainVariant) return;
+    Animated.spring(mainVariantSlideAnim, {
+      toValue: newVariant === 'community' ? 0 : 1,
+      tension: 125,
+      friction: 8.5,
+      useNativeDriver: true,
+    }).start();
+    setMainVariant(newVariant);
+  };
+
+  const handleSwitchChallengesSubTab = (newSubTab: 'active' | 'history') => {
+    if (newSubTab === challengesSubTab) return;
+    Animated.spring(subTabSlideAnim, {
+      toValue: newSubTab === 'active' ? 0 : 1,
+      tension: 125,
+      friction: 8.5,
+      useNativeDriver: true,
+    }).start();
+    setChallengesSubTab(newSubTab);
+  };
+
+  const handleSwitchScoreboardMode = (newMode: 'global' | 'individual') => {
+    if (newMode === scoreboardMode) return;
+    Animated.spring(scoreboardSlideAnim, {
+      toValue: newMode === 'global' ? 0 : 1,
+      tension: 125,
+      friction: 8.5,
+      useNativeDriver: true,
+    }).start();
+    setScoreboardMode(newMode);
+    if (newMode === 'global') {
+      setSelectedScoreboardFriendId('all');
+    } else {
+      if (selectedScoreboardFriendId === 'all') {
+        setSelectedScoreboardFriendId(friends[0]?.id || friends[0]?.nickname || 'all');
+      }
+    }
+  };
 
   const handleSwitchTab = (newTab: 'friends' | 'discover') => {
     if (newTab === activeTab) return;
@@ -337,8 +441,8 @@ export function FriendsModal({
       id: dbU.id,
       name: dbU.name || 'Atleta Evolve',
       nickname: cleanNick,
-      streak: typeof dbU.streak === 'number' ? dbU.streak : 10,
-      level: typeof dbU.level === 'number' ? dbU.level : 15,
+      streak: typeof dbU.streak === 'number' ? (dbU.streak >= 3 ? dbU.streak : 0) : 0,
+      level: typeof dbU.level === 'number' ? dbU.level : 1,
       rank: dbU.rank || dbU.rankTitle || 'Atleta Activo',
       todayWorkout: 'Entrenamiento Registrado 🔥',
       color: '#6366F1',
@@ -363,7 +467,7 @@ export function FriendsModal({
   });
 
   // Estadísticas rápidas
-  const highestStreak = friends.length > 0 ? Math.max(...friends.map((f) => f.streak)) : 0;
+  const highestStreak = friends.length > 0 ? Math.max(0, ...friends.map((f) => ((f.streak || 0) >= 3 ? f.streak : 0))) : 0;
   const activeTodayCount = friends.filter((f) => f.todayWorkout && !f.todayWorkout.includes('Descanso')).length;
 
   // Sistema estilizado de alertas de Evolve
@@ -398,7 +502,7 @@ export function FriendsModal({
     );
   }, [friends, selectedScoreboardFriendId]);
 
-  // Marcador (Scoreboard): Retos Ganados, Retos Perdidos, Quedadas e Indicador de Efectividad (Global o Individual)
+  // Marcador (Scoreboard): Retos Ganados, Retos Perdidos, Invitaciones e Indicador de Efectividad (Global o Individual)
   const scoreboard = useMemo(() => {
     const isGlobal = selectedScoreboardFriendId === 'all';
 
@@ -529,8 +633,8 @@ export function FriendsModal({
 
   const handleCancelInvite = (invite: WorkoutInvite) => {
     showAlert(
-      '¿Cancelar Quedada? ⚠️',
-      `¿Estás seguro de que deseas cancelar la quedada de entrenamiento con ${invite.friendName}?`,
+      '¿Cancelar Invitación? ⚠️',
+      `¿Estás seguro de que deseas cancelar la invitación de entrenamiento con ${invite.friendName}?`,
       'delete',
       [
         { text: 'Volver', style: 'cancel' },
@@ -541,7 +645,7 @@ export function FriendsModal({
             hideAlert();
             cancelWorkoutInvite(invite.id);
             setTimeout(() => {
-              showAlert('Quedada Cancelada 🚫', `La invitación con ${invite.friendName} ha sido cancelada.`, 'info');
+              showAlert('Invitación Cancelada 🚫', `La invitación con ${invite.friendName} ha sido cancelada.`, 'info');
             }, 200);
           },
         },
@@ -563,7 +667,7 @@ export function FriendsModal({
             hideAlert();
             completeWorkoutInvite(invite.id);
             setTimeout(() => {
-              showAlert('¡Entrenamiento Realizado! 🏆', `Quedada con ${invite.friendName} registrada con éxito en el historial (+40 XP).`, 'success');
+              showAlert('¡Entrenamiento Realizado! 🏆', `Invitación con ${invite.friendName} registrada con éxito en el historial (+40 XP).`, 'success');
             }, 200);
           },
         },
@@ -573,7 +677,7 @@ export function FriendsModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.container, { backgroundColor: palette.bg }]}>
+      <View style={[styles.container, { backgroundColor: palette.bg }]} {...backPanResponder.panHandlers}>
         {/* Cabecera Superior con Botón de Notificaciones y Ajustes de Privacidad */}
         <View
           style={[
@@ -642,7 +746,7 @@ export function FriendsModal({
         </View>
 
         {/* ==========================================================
-            SELECTOR DOBLE DE VARIANTE: COMUNIDAD VS RETOS & QUEDADAS
+            SELECTOR DOBLE DE VARIANTE: COMUNIDAD VS RETOS E INVITACIONES
         ========================================================== */}
         <View
           style={[
@@ -653,17 +757,36 @@ export function FriendsModal({
             },
           ]}
         >
-          <View style={[styles.mainVariantTrack, { backgroundColor: palette.isDark ? '#0F172A' : '#E2E8F0' }]}>
+          <View
+            style={[styles.mainVariantTrack, { backgroundColor: palette.isDark ? '#0F172A' : '#E2E8F0', position: 'relative' }]}
+            onLayout={(e) => setMainVariantWidth(e.nativeEvent.layout.width)}
+          >
+            {mainVariantWidth > 0 && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.slidingTabPill,
+                  {
+                    width: (mainVariantWidth - 6) / 2,
+                    transform: [
+                      {
+                        translateX: mainVariantSlideAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [0, (mainVariantWidth - 6) / 2],
+                        }),
+                      },
+                    ],
+                    backgroundColor: palette.cardBg,
+                    borderColor: palette.border,
+                    shadowColor: mainVariant === 'community' ? c1 : c2,
+                  },
+                ]}
+              />
+            )}
             <TouchableOpacity
               activeOpacity={0.85}
-              onPress={() => setMainVariant('community')}
-              style={[
-                styles.mainVariantBtn,
-                mainVariant === 'community' && [
-                  styles.mainVariantBtnActive,
-                  { backgroundColor: palette.cardBg, borderColor: palette.border },
-                ],
-              ]}
+              onPress={() => handleSwitchMainVariant('community')}
+              style={[styles.mainVariantBtn, { zIndex: 2 }]}
             >
               <Ionicons
                 name="people"
@@ -687,14 +810,8 @@ export function FriendsModal({
 
             <TouchableOpacity
               activeOpacity={0.85}
-              onPress={() => setMainVariant('challenges')}
-              style={[
-                styles.mainVariantBtn,
-                mainVariant === 'challenges' && [
-                  styles.mainVariantBtnActive,
-                  { backgroundColor: palette.cardBg, borderColor: palette.border },
-                ],
-              ]}
+              onPress={() => handleSwitchMainVariant('challenges')}
+              style={[styles.mainVariantBtn, { zIndex: 2 }]}
             >
               <Ionicons
                 name="trophy"
@@ -712,7 +829,7 @@ export function FriendsModal({
                   },
                 ]}
               >
-                Retos & Quedadas
+                Retos e Invitaciones
               </Text>
               {totalActiveChallengesAndInvites > 0 && (
                 <View style={[styles.mainVariantBadge, { backgroundColor: c1 }]}>
@@ -726,6 +843,7 @@ export function FriendsModal({
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
+          onScrollEndDrag={handleScrollEndDrag}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -948,10 +1066,25 @@ export function FriendsModal({
                             </View>
                           </View>
 
-                      {/* Pill de Racha y Botón de Opciones (3 puntitos) */}
+                      {/* Pill de Racha Real Sincronizada y Botón de Opciones (3 puntitos) */}
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <View style={[styles.streakPill, { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }]}>
-                          <Text style={styles.streakPillText}>🔥 {friend.streak}d</Text>
+                        <View
+                          style={[
+                            styles.streakPill,
+                            {
+                              backgroundColor: (friend.streak || 0) >= 3 ? '#FEF3C7' : (palette.isDark ? '#1E293B' : '#F1F5F9'),
+                              borderColor: (friend.streak || 0) >= 3 ? '#FDE68A' : palette.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.streakPillText,
+                              { color: (friend.streak || 0) >= 3 ? '#D97706' : palette.textSub },
+                            ]}
+                          >
+                            {(friend.streak || 0) >= 3 ? `🔥 ${friend.streak}d` : '0d'}
+                          </Text>
                         </View>
                         <TouchableOpacity
                           activeOpacity={0.7}
@@ -1175,83 +1308,131 @@ export function FriendsModal({
                   </View>
                 </View>
 
-                {/* Selector horizontal de amigo para vista INDIVIDUAL o GLOBAL */}
-                <View style={styles.friendFilterRowWrap}>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.friendChipsScroll}>
-                    {/* Opción Global */}
-                    <TouchableOpacity
-                      activeOpacity={0.8}
-                      onPress={() => setSelectedScoreboardFriendId('all')}
+                {/* Selector Doble Animado: Global vs Individual con Sliding Pill */}
+                <View
+                  style={[styles.scoreboardSelectorRow, { backgroundColor: palette.isDark ? '#0F172A' : '#E2E8F0', position: 'relative' }]}
+                  onLayout={(e) => setScoreboardWidth(e.nativeEvent.layout.width)}
+                >
+                  {scoreboardWidth > 0 && (
+                    <Animated.View
+                      pointerEvents="none"
                       style={[
-                        styles.friendChipItem,
+                        styles.slidingTabPill,
                         {
-                          backgroundColor: selectedScoreboardFriendId === 'all' ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
-                          borderColor: selectedScoreboardFriendId === 'all' ? c1 : palette.border,
+                          width: (scoreboardWidth - 6) / 2,
+                          transform: [
+                            {
+                              translateX: scoreboardSlideAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [0, (scoreboardWidth - 6) / 2],
+                              }),
+                            },
+                          ],
+                          backgroundColor: palette.cardBg,
+                          borderColor: palette.border,
+                          shadowColor: scoreboardMode === 'global' ? c1 : c2,
+                        },
+                      ]}
+                    />
+                  )}
+
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => handleSwitchScoreboardMode('global')}
+                    style={styles.scoreboardModeBtn}
+                  >
+                    <Ionicons
+                      name="globe-outline"
+                      size={14}
+                      color={scoreboardMode === 'global' ? c1 : palette.textSub}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text
+                      style={[
+                        styles.scoreboardModeBtnText,
+                        {
+                          color: scoreboardMode === 'global' ? palette.text : palette.textSub,
+                          fontWeight: scoreboardMode === 'global' ? '800' : '600',
+                          fontFamily: subtitleFont,
                         },
                       ]}
                     >
-                      <Ionicons
-                        name="globe-outline"
-                        size={14}
-                        color={selectedScoreboardFriendId === 'all' ? '#FFF' : palette.textSub}
-                        style={{ marginRight: 4 }}
-                      />
-                      <Text
-                        style={[
-                          styles.friendChipText,
-                          {
-                            color: selectedScoreboardFriendId === 'all' ? '#FFF' : palette.text,
-                            fontWeight: selectedScoreboardFriendId === 'all' ? '800' : '600',
-                            fontFamily: subtitleFont,
-                          },
-                        ]}
-                      >
-                        Global (Todos)
-                      </Text>
-                    </TouchableOpacity>
+                      Global (Todos)
+                    </Text>
+                  </TouchableOpacity>
 
-                    {/* Amigos individuales */}
-                    {friends.map((fr) => {
-                      const isSelected = selectedScoreboardFriendId === fr.id || selectedScoreboardFriendId === fr.nickname;
-                      const avatarSource = resolveAvatarSource(fr.avatarUri);
-                      return (
-                        <TouchableOpacity
-                          key={fr.id || fr.nickname}
-                          activeOpacity={0.8}
-                          onPress={() => setSelectedScoreboardFriendId(fr.id || fr.nickname)}
-                          style={[
-                            styles.friendChipItem,
-                            {
-                              backgroundColor: isSelected ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
-                              borderColor: isSelected ? c1 : palette.border,
-                            },
-                          ]}
-                        >
-                          {avatarSource ? (
-                            <Image source={avatarSource} style={styles.friendChipAvatar} resizeMode="cover" />
-                          ) : (
-                            <View style={[styles.friendChipAvatarPlaceholder, { backgroundColor: fr.color || '#6366F1' }]}>
-                              <Text style={styles.friendChipAvatarInitials}>{fr.initials || 'AT'}</Text>
-                            </View>
-                          )}
-                          <Text
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => handleSwitchScoreboardMode('individual')}
+                    style={styles.scoreboardModeBtn}
+                  >
+                    <Ionicons
+                      name="person-outline"
+                      size={14}
+                      color={scoreboardMode === 'individual' ? c2 : palette.textSub}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text
+                      style={[
+                        styles.scoreboardModeBtnText,
+                        {
+                          color: scoreboardMode === 'individual' ? palette.text : palette.textSub,
+                          fontWeight: scoreboardMode === 'individual' ? '800' : '600',
+                          fontFamily: subtitleFont,
+                        },
+                      ]}
+                    >
+                      Individual
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Subselector horizontal de amigos cuando se elige vista Individual */}
+                {scoreboardMode === 'individual' && (
+                  <View style={[styles.friendFilterRowWrap, { marginTop: 10 }]}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.friendChipsScroll}>
+                      {friends.map((fr) => {
+                        const isSelected = selectedScoreboardFriendId === fr.id || selectedScoreboardFriendId === fr.nickname;
+                        const avatarSource = resolveAvatarSource(fr.avatarUri);
+                        return (
+                          <TouchableOpacity
+                            key={fr.id || fr.nickname}
+                            activeOpacity={0.8}
+                            onPress={() => setSelectedScoreboardFriendId(fr.id || fr.nickname)}
                             style={[
-                              styles.friendChipText,
+                              styles.friendChipItem,
                               {
-                                color: isSelected ? '#FFF' : palette.text,
-                                fontWeight: isSelected ? '800' : '600',
-                                fontFamily: subtitleFont,
+                                backgroundColor: isSelected ? c1 : (palette.isDark ? '#0F172A' : '#F1F5F9'),
+                                borderColor: isSelected ? c1 : palette.border,
                               },
                             ]}
-                            numberOfLines={1}
                           >
-                            {fr.name.split(' ')[0]}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
+                            {avatarSource ? (
+                              <Image source={avatarSource} style={styles.friendChipAvatar} resizeMode="cover" />
+                            ) : (
+                              <View style={[styles.friendChipAvatarPlaceholder, { backgroundColor: fr.color || '#6366F1' }]}>
+                                <Text style={styles.friendChipAvatarInitials}>{fr.initials || 'AT'}</Text>
+                              </View>
+                            )}
+                            <Text
+                              style={[
+                                styles.friendChipText,
+                                {
+                                  color: isSelected ? '#FFF' : palette.text,
+                                  fontWeight: isSelected ? '800' : '600',
+                                  fontFamily: subtitleFont,
+                                },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {fr.name.split(' ')[0]}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                )}
 
                 {/* 4 Cards de Métricas del Marcador */}
                 <View style={styles.scoreboardGrid}>
@@ -1287,7 +1468,7 @@ export function FriendsModal({
                     </Text>
                   </View>
 
-                  {/* Quedadas Realizadas */}
+                  {/* Invitaciones Realizadas */}
                   <View style={[styles.scoreTile, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: '#3B82F630' }]}>
                     <View style={styles.scoreTileTop}>
                       <Text style={styles.scoreTileEmoji}>🏋️‍♂️</Text>
@@ -1299,7 +1480,7 @@ export function FriendsModal({
                       {scoreboard.completedInvites}
                     </Text>
                     <Text style={[styles.scoreTileLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
-                      Quedadas Hechas
+                      Invitaciones Aceptadas
                     </Text>
                   </View>
 
@@ -1323,18 +1504,37 @@ export function FriendsModal({
                 </View>
               </View>
 
-              {/* 2. SUBTABS: VIGENTES VS HISTORIAL */}
-              <View style={[styles.subTabSelectorRow, { backgroundColor: palette.isDark ? '#0F172A' : '#E2E8F0' }]}>
+              {/* 2. SUBTABS: VIGENTES VS HISTORIAL CON SLIDING PILL ANIMADO */}
+              <View
+                style={[styles.subTabSelectorRow, { backgroundColor: palette.isDark ? '#0F172A' : '#E2E8F0', position: 'relative' }]}
+                onLayout={(e) => setSubTabWidth(e.nativeEvent.layout.width)}
+              >
+                {subTabWidth > 0 && (
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.slidingTabPill,
+                      {
+                        width: (subTabWidth - 6) / 2,
+                        transform: [
+                          {
+                            translateX: subTabSlideAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [0, (subTabWidth - 6) / 2],
+                            }),
+                          },
+                        ],
+                        backgroundColor: palette.cardBg,
+                        borderColor: palette.border,
+                        shadowColor: challengesSubTab === 'active' ? c1 : c2,
+                      },
+                    ]}
+                  />
+                )}
                 <TouchableOpacity
                   activeOpacity={0.85}
-                  onPress={() => setChallengesSubTab('active')}
-                  style={[
-                    styles.subTabBtn,
-                    challengesSubTab === 'active' && [
-                      styles.subTabBtnActive,
-                      { backgroundColor: palette.cardBg, borderColor: palette.border },
-                    ],
-                  ]}
+                  onPress={() => handleSwitchChallengesSubTab('active')}
+                  style={[styles.subTabBtn, { zIndex: 2 }]}
                 >
                   <Ionicons
                     name="flash"
@@ -1358,14 +1558,8 @@ export function FriendsModal({
 
                 <TouchableOpacity
                   activeOpacity={0.85}
-                  onPress={() => setChallengesSubTab('history')}
-                  style={[
-                    styles.subTabBtn,
-                    challengesSubTab === 'history' && [
-                      styles.subTabBtnActive,
-                      { backgroundColor: palette.cardBg, borderColor: palette.border },
-                    ],
-                  ]}
+                  onPress={() => handleSwitchChallengesSubTab('history')}
+                  style={[styles.subTabBtn, { zIndex: 2 }]}
                 >
                   <Ionicons
                     name="time"
@@ -1383,28 +1577,28 @@ export function FriendsModal({
                       },
                     ]}
                   >
-                    Historial ({historyChallenges.length + historyInvites.length})
+                    Historial
                   </Text>
                 </TouchableOpacity>
               </View>
 
-              {/* 3. VISTA: RETOS & QUEDADAS VIGENTES */}
+              {/* 3. VISTA: RETOS E INVITACIONES VIGENTES */}
               {challengesSubTab === 'active' && (
                 <View style={styles.sectionWrap}>
                   {activeChallenges.length === 0 && activeInvites.length === 0 ? (
                     <View style={[styles.emptyBox, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
                       <Ionicons name="trophy-outline" size={44} color={palette.textSub} style={{ opacity: 0.5 }} />
                       <Text style={[styles.emptyTitle, { color: palette.text, fontFamily: titleFont }]}>
-                        No hay retos ni quedadas vigentes
+                        No hay retos ni invitaciones vigentes
                       </Text>
                       <Text style={[styles.emptySubtitle, { color: palette.textSub, fontFamily: bodyFont, textAlign: 'center' }]}>
                         {selectedScoreboardFriendId === 'all'
                           ? 'Desafía a tus compañeros a un duelo de fuerza o invítalos a entrenar juntos.'
-                          : `No tienes retos ni quedadas activas con ${selectedScoreboardFriend?.name || 'este atleta'}.`}
+                          : `No tienes retos ni invitaciones activas con ${selectedScoreboardFriend?.name || 'este atleta'}.`}
                       </Text>
                       <TouchableOpacity
                         activeOpacity={0.8}
-                        onPress={() => setMainVariant('community')}
+                        onPress={() => handleSwitchMainVariant('community')}
                         style={[styles.primaryActionBtn, { backgroundColor: c1, marginTop: 14 }]}
                       >
                         <Ionicons name="people" size={16} color="#FFF" style={{ marginRight: 6 }} />
@@ -1415,17 +1609,43 @@ export function FriendsModal({
                     </View>
                   ) : (
                     <>
-                      {/* Retos 1 vs 1 Vigentes */}
+                      {/* Retos 1 vs 1 Vigentes (Colapsable) */}
                       {activeChallenges.length > 0 && (
-                        <View style={{ marginBottom: 18 }}>
-                          <View style={styles.groupHeaderRow}>
-                            <Ionicons name="flame" size={16} color="#EF4444" style={{ marginRight: 6 }} />
-                            <Text style={[styles.groupHeaderText, { color: palette.text, fontFamily: titleFont }]}>
-                              Retos 1 vs 1 en Curso ({activeChallenges.length})
-                            </Text>
-                          </View>
+                        <View style={{ marginBottom: retosCollapsed ? 4 : 10 }}>
+                          <TouchableOpacity
+                            activeOpacity={0.82}
+                            onPress={() => setRetosCollapsed((prev) => !prev)}
+                            style={[
+                              styles.accordionSectionBtn,
+                              {
+                                backgroundColor: palette.cardBg,
+                                borderColor: retosCollapsed ? palette.border : '#EF444450',
+                                borderWidth: 1,
+                                marginBottom: retosCollapsed ? 0 : 8,
+                              },
+                            ]}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                              <View style={[styles.accordionIconPill, { backgroundColor: '#EF444415' }]}>
+                                <Ionicons name="flame" size={16} color="#EF4444" />
+                              </View>
+                              <Text style={[styles.accordionSectionTitle, { color: palette.text, fontFamily: titleFont }]}>
+                                Retos 1 vs 1 en Curso
+                              </Text>
+                              <View style={[styles.accordionCountBadge, { backgroundColor: '#EF4444' }]}>
+                                <Text style={styles.accordionCountBadgeText}>{activeChallenges.length}</Text>
+                              </View>
+                            </View>
+                            <View style={[styles.accordionChevronCircle, { backgroundColor: palette.isDark ? '#334155' : '#F1F5F9' }]}>
+                              <Ionicons
+                                name={retosCollapsed ? 'chevron-down' : 'chevron-up'}
+                                size={15}
+                                color={palette.textSub}
+                              />
+                            </View>
+                          </TouchableOpacity>
 
-                          {activeChallenges.map((chal) => {
+                          {!retosCollapsed && activeChallenges.map((chal) => {
                             const friendInfo = getFriendDetails(chal.friendId, chal.friendNickname, chal.friendName);
                             const avatarSource = resolveAvatarSource(chal.friendAvatarUri || friendInfo.avatarUri);
                             const isAccepted = chal.status === 'accepted';
@@ -1436,8 +1656,8 @@ export function FriendsModal({
                                 style={[
                                   styles.activeCard,
                                   {
-                                    backgroundColor: palette.cardBg,
-                                    borderColor: isAccepted ? `${c1}50` : palette.border,
+                                    backgroundColor: getPaletteColorWithAlpha(c2, 0.10),
+                                    borderColor: isAccepted ? `${c1}60` : getPaletteColorWithAlpha(c2, 0.28),
                                   },
                                 ]}
                               >
@@ -1579,17 +1799,43 @@ export function FriendsModal({
                         </View>
                       )}
 
-                      {/* Quedadas de Entrenamiento Vigentes */}
+                      {/* Invitaciones de Entrenamiento Vigentes (Colapsable) */}
                       {activeInvites.length > 0 && (
-                        <View style={{ marginBottom: 18 }}>
-                          <View style={styles.groupHeaderRow}>
-                            <Ionicons name="barbell" size={16} color="#3B82F6" style={{ marginRight: 6 }} />
-                            <Text style={[styles.groupHeaderText, { color: palette.text, fontFamily: titleFont }]}>
-                              Quedadas de Entrenamiento ({activeInvites.length})
-                            </Text>
-                          </View>
+                        <View style={{ marginBottom: invitesCollapsed ? 4 : 10 }}>
+                          <TouchableOpacity
+                            activeOpacity={0.82}
+                            onPress={() => setInvitesCollapsed((prev) => !prev)}
+                            style={[
+                              styles.accordionSectionBtn,
+                              {
+                                backgroundColor: palette.cardBg,
+                                borderColor: invitesCollapsed ? palette.border : '#3B82F650',
+                                borderWidth: 1,
+                                marginBottom: invitesCollapsed ? 0 : 8,
+                              },
+                            ]}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                              <View style={[styles.accordionIconPill, { backgroundColor: '#3B82F615' }]}>
+                                <Ionicons name="barbell" size={16} color="#3B82F6" />
+                              </View>
+                              <Text style={[styles.accordionSectionTitle, { color: palette.text, fontFamily: titleFont }]}>
+                                Invitaciones de Entrenamiento
+                              </Text>
+                              <View style={[styles.accordionCountBadge, { backgroundColor: '#3B82F6' }]}>
+                                <Text style={styles.accordionCountBadgeText}>{activeInvites.length}</Text>
+                              </View>
+                            </View>
+                            <View style={[styles.accordionChevronCircle, { backgroundColor: palette.isDark ? '#334155' : '#F1F5F9' }]}>
+                              <Ionicons
+                                name={invitesCollapsed ? 'chevron-down' : 'chevron-up'}
+                                size={15}
+                                color={palette.textSub}
+                              />
+                            </View>
+                          </TouchableOpacity>
 
-                          {activeInvites.map((inv) => {
+                          {!invitesCollapsed && activeInvites.map((inv) => {
                             const friendInfo = getFriendDetails(inv.friendId, inv.friendNickname, inv.friendName);
                             const avatarSource = resolveAvatarSource(inv.friendAvatarUri || friendInfo.avatarUri);
                             const isAccepted = inv.status === 'accepted';
@@ -1600,8 +1846,8 @@ export function FriendsModal({
                                 style={[
                                   styles.activeCard,
                                   {
-                                    backgroundColor: palette.cardBg,
-                                    borderColor: isAccepted ? '#3B82F650' : palette.border,
+                                    backgroundColor: getPaletteColorWithAlpha(c2, 0.10),
+                                    borderColor: isAccepted ? '#3B82F660' : getPaletteColorWithAlpha(c2, 0.28),
                                   },
                                 ]}
                               >
@@ -1648,7 +1894,7 @@ export function FriendsModal({
                                   </View>
                                 </View>
 
-                                {/* Caja de Detalles de la Quedada */}
+                                {/* Caja de Detalles de la Invitación */}
                                 <View style={[styles.cardDetailsBox, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: palette.border }]}>
                                   <View style={styles.detailRow}>
                                     <Text style={[styles.detailKey, { color: palette.textSub, fontFamily: subtitleFont }]}>
@@ -1746,22 +1992,48 @@ export function FriendsModal({
                         Sin historial disponible
                       </Text>
                       <Text style={[styles.emptySubtitle, { color: palette.textSub, fontFamily: bodyFont, textAlign: 'center' }]}>
-                        Los retos y quedadas finalizadas o canceladas aparecerán aquí.
+                        Los retos e invitaciones finalizadas o canceladas aparecerán aquí.
                       </Text>
                     </View>
                   ) : (
                     <>
-                      {/* Historial de Retos */}
+                      {/* Historial de Retos (Colapsable) */}
                       {historyChallenges.length > 0 && (
-                        <View style={{ marginBottom: 18 }}>
-                          <View style={styles.groupHeaderRow}>
-                            <Ionicons name="trophy" size={16} color="#F59E0B" style={{ marginRight: 6 }} />
-                            <Text style={[styles.groupHeaderText, { color: palette.text, fontFamily: titleFont }]}>
-                              Historial de Retos ({historyChallenges.length})
-                            </Text>
-                          </View>
+                        <View style={{ marginBottom: historyRetosCollapsed ? 4 : 10 }}>
+                          <TouchableOpacity
+                            activeOpacity={0.82}
+                            onPress={() => setHistoryRetosCollapsed((prev) => !prev)}
+                            style={[
+                              styles.accordionSectionBtn,
+                              {
+                                backgroundColor: palette.cardBg,
+                                borderColor: historyRetosCollapsed ? palette.border : '#F59E0B50',
+                                borderWidth: 1,
+                                marginBottom: historyRetosCollapsed ? 0 : 8,
+                              },
+                            ]}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                              <View style={[styles.accordionIconPill, { backgroundColor: '#F59E0B15' }]}>
+                                <Ionicons name="trophy" size={16} color="#F59E0B" />
+                              </View>
+                              <Text style={[styles.accordionSectionTitle, { color: palette.text, fontFamily: titleFont }]}>
+                                Historial de Retos
+                              </Text>
+                              <View style={[styles.accordionCountBadge, { backgroundColor: '#F59E0B' }]}>
+                                <Text style={styles.accordionCountBadgeText}>{historyChallenges.length}</Text>
+                              </View>
+                            </View>
+                            <View style={[styles.accordionChevronCircle, { backgroundColor: palette.isDark ? '#334155' : '#F1F5F9' }]}>
+                              <Ionicons
+                                name={historyRetosCollapsed ? 'chevron-down' : 'chevron-up'}
+                                size={15}
+                                color={palette.textSub}
+                              />
+                            </View>
+                          </TouchableOpacity>
 
-                          {historyChallenges.map((chal) => {
+                          {!historyRetosCollapsed && historyChallenges.map((chal) => {
                             const friendInfo = getFriendDetails(chal.friendId, chal.friendNickname, chal.friendName);
                             const avatarSource = resolveAvatarSource(chal.friendAvatarUri || friendInfo.avatarUri);
 
@@ -1809,8 +2081,8 @@ export function FriendsModal({
                                 style={[
                                   styles.historyCard,
                                   {
-                                    backgroundColor: palette.cardBg,
-                                    borderColor: palette.border,
+                                    backgroundColor: getPaletteColorWithAlpha(c2, 0.10),
+                                    borderColor: getPaletteColorWithAlpha(c2, 0.28),
                                   },
                                 ]}
                               >
@@ -1873,17 +2145,43 @@ export function FriendsModal({
                         </View>
                       )}
 
-                      {/* Historial de Quedadas */}
+                      {/* Historial de Invitaciones (Colapsable) */}
                       {historyInvites.length > 0 && (
-                        <View style={{ marginBottom: 18 }}>
-                          <View style={styles.groupHeaderRow}>
-                            <Ionicons name="barbell" size={16} color="#3B82F6" style={{ marginRight: 6 }} />
-                            <Text style={[styles.groupHeaderText, { color: palette.text, fontFamily: titleFont }]}>
-                              Historial de Quedadas ({historyInvites.length})
-                            </Text>
-                          </View>
+                        <View style={{ marginBottom: historyInvitesCollapsed ? 4 : 10 }}>
+                          <TouchableOpacity
+                            activeOpacity={0.82}
+                            onPress={() => setHistoryInvitesCollapsed((prev) => !prev)}
+                            style={[
+                              styles.accordionSectionBtn,
+                              {
+                                backgroundColor: palette.cardBg,
+                                borderColor: historyInvitesCollapsed ? palette.border : '#3B82F650',
+                                borderWidth: 1,
+                                marginBottom: historyInvitesCollapsed ? 0 : 8,
+                              },
+                            ]}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                              <View style={[styles.accordionIconPill, { backgroundColor: '#3B82F615' }]}>
+                                <Ionicons name="barbell" size={16} color="#3B82F6" />
+                              </View>
+                              <Text style={[styles.accordionSectionTitle, { color: palette.text, fontFamily: titleFont }]}>
+                                Historial de Invitaciones
+                              </Text>
+                              <View style={[styles.accordionCountBadge, { backgroundColor: '#3B82F6' }]}>
+                                <Text style={styles.accordionCountBadgeText}>{historyInvites.length}</Text>
+                              </View>
+                            </View>
+                            <View style={[styles.accordionChevronCircle, { backgroundColor: palette.isDark ? '#334155' : '#F1F5F9' }]}>
+                              <Ionicons
+                                name={historyInvitesCollapsed ? 'chevron-down' : 'chevron-up'}
+                                size={15}
+                                color={palette.textSub}
+                              />
+                            </View>
+                          </TouchableOpacity>
 
-                          {historyInvites.map((inv) => {
+                          {!historyInvitesCollapsed && historyInvites.map((inv) => {
                             const friendInfo = getFriendDetails(inv.friendId, inv.friendNickname, inv.friendName);
                             const avatarSource = resolveAvatarSource(inv.friendAvatarUri || friendInfo.avatarUri);
 
@@ -1897,12 +2195,12 @@ export function FriendsModal({
                             let outcomeEmoji = '🏋️‍♂️';
 
                             if (isCompleted) {
-                              outcomeLabel = 'QUEDADA REALIZADA (+40 XP)';
+                              outcomeLabel = 'INVITACIÓN COMPLETADA (+40 XP)';
                               outcomeColor = '#3B82F6';
                               outcomeBg = '#3B82F620';
                               outcomeEmoji = '🏋️‍♂️';
                             } else if (isCancelled) {
-                              outcomeLabel = 'QUEDADA CANCELADA';
+                              outcomeLabel = 'INVITACIÓN CANCELADA';
                               outcomeColor = palette.textSub;
                               outcomeBg = palette.isDark ? '#1E293B' : '#E2E8F0';
                               outcomeEmoji = '🚫';
@@ -1919,8 +2217,8 @@ export function FriendsModal({
                                 style={[
                                   styles.historyCard,
                                   {
-                                    backgroundColor: palette.cardBg,
-                                    borderColor: palette.border,
+                                    backgroundColor: getPaletteColorWithAlpha(c2, 0.10),
+                                    borderColor: getPaletteColorWithAlpha(c2, 0.28),
                                   },
                                 ]}
                               >
@@ -2234,7 +2532,7 @@ export function FriendsModal({
         )}
 
         {/* ==========================================================
-            POPUP 7: EDITAR QUEDADA / INVITACIÓN ACTIVA
+            POPUP 7: EDITAR INVITACIÓN / INVITACIÓN ACTIVA
         ========================================================== */}
         {editingInvite && (
           <EditWorkoutInviteModal
@@ -2826,7 +3124,7 @@ function FriendProfileObserverModal({
                       <View style={[styles.metricTile, { backgroundColor: palette.isDark ? '#0F172A' : '#F8FAFC', borderColor: palette.border }]}>
                         <Text style={styles.metricEmoji}>💧</Text>
                         <Text style={[styles.metricValue, { color: palette.text, fontFamily: dataFont }]}>
-                          {profile.food.waterLiters} L
+                          {profile.food.waterLiters !== undefined ? `${profile.food.waterLiters} L` : '0 L'}
                         </Text>
                         <Text style={[styles.metricLabel, { color: palette.textSub, fontFamily: bodyFont }]}>
                           Agua Diaria
@@ -5221,7 +5519,7 @@ function EditChallengeModal({
 }
 
 /* ==========================================================
-   POPUP 7: EDITAR QUEDADA / INVITACIÓN DE ENTRENO
+   POPUP 7: EDITAR INVITACIÓN / INVITACIÓN DE ENTRENO
 ========================================================== */
 function EditWorkoutInviteModal({
   visible,
@@ -5310,7 +5608,7 @@ function EditWorkoutInviteModal({
           <View style={styles.modalHeaderRow}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.modalTitleText, { color: palette.text, fontFamily: titleFont }]}>
-                Editar Quedada de Entreno 🏋️‍♂️
+                Editar Invitación de Entreno 🏋️‍♂️
               </Text>
               <Text style={[styles.modalSubtitleText, { color: palette.textSub, fontFamily: bodyFont }]}>
                 Sesión junto a {invite.friendName}
@@ -7026,7 +7324,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  // Selector Doble de Variante Principal (Comunidad vs Retos & Quedadas)
+  // Selector Doble de Variante Principal (Comunidad vs Retos e Invitaciones)
   mainVariantRow: {
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -7070,7 +7368,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
 
-  // Retos & Quedadas View Container
+  // Retos e Invitaciones View Container
   challengesContainer: {
     paddingBottom: 24,
   },
@@ -7109,6 +7407,28 @@ const styles = StyleSheet.create({
   scoreboardSubtitle: {
     fontSize: 12,
     marginTop: 2,
+  },
+
+  // Selector Doble Scoreboard (Global vs Individual)
+  scoreboardSelectorRow: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    padding: 3,
+    marginTop: 10,
+    marginBottom: 6,
+    position: 'relative',
+  },
+  scoreboardModeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 7,
+    borderRadius: 10,
+    zIndex: 2,
+  },
+  scoreboardModeBtnText: {
+    fontSize: 12,
   },
 
   // Filter Chips Scroll
@@ -7218,6 +7538,49 @@ const styles = StyleSheet.create({
   },
 
   // Cards Vigentes
+  accordionSectionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    marginBottom: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  accordionIconPill: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accordionSectionTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  accordionCountBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accordionCountBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  accordionChevronCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   groupHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',

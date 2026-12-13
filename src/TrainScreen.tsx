@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -284,6 +284,14 @@ export default function TrainScreen() {
   // Modal para crear/editar ejercicio en la biblioteca
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
 
+  useEffect(() => {
+    const isAnyOpen = rangeModalOpen || pickerOpen || Boolean(editingExercise);
+    useStore.getState().setModalOpen(isAnyOpen);
+    return () => {
+      useStore.getState().setModalOpen(false);
+    };
+  }, [rangeModalOpen, pickerOpen, editingExercise]);
+
   // Animación suave de transición de contenido entre pestañas
   const contentFadeAnim = useRef(new Animated.Value(1)).current;
   const contentSlideAnim = useRef(new Animated.Value(0)).current;
@@ -332,9 +340,24 @@ export default function TrainScreen() {
     setPickerOpen(false);
   };
 
+  const isSwitchingTabRef = useRef(false);
+  const handleScrollEndDrag = (event: any) => {
+    const offsetY = event.nativeEvent.contentOffset.y;
+    const velocityY = event.nativeEvent.velocity?.y || 0;
+    if ((offsetY < -32 || (offsetY <= 0 && velocityY < -0.28)) && !isSwitchingTabRef.current) {
+      isSwitchingTabRef.current = true;
+      setTab((prev) => (prev === 0 ? 1 : 0));
+      setTimeout(() => {
+        isSwitchingTabRef.current = false;
+      }, 700);
+    }
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <ScrollView
+        onScrollEndDrag={handleScrollEndDrag}
+        scrollEventThrottle={16}
         contentContainerStyle={[
           styles.scrollContent,
           tab === 1 && { paddingBottom: 320 },

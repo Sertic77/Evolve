@@ -41,6 +41,7 @@ export const USER_DATA_SYNC_KEYS = [
   'deletedPaletteIds',
   'typography',
   'homeWidgets',
+  'waterLogs',
 ] as const;
 
 /**

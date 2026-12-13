@@ -33,6 +33,7 @@ import { File, Paths } from 'expo-file-system';
 import { Asset, requestPermissionsAsync as requestMediaLibrarySavePerm } from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { Ionicons } from '@expo/vector-icons';
+import { CustomAlertModal, useCustomAlert } from './CustomAlertModal';
 import { C, GRADIENTS, registerThemeSheet, getPaletteColorWithAlpha } from './theme';
 import { DateSelector, PrimaryButton, s } from './components';
 import {
@@ -55,7 +56,98 @@ import {
 /* ==========================================================
    CONFIGURACIÓN Y METADATOS DE PARTES DEL CUERPO
 ========================================================== */
-export type GenderModel = 'male' | 'female';
+export type GenderModel =
+  | 'male'
+  | 'female'
+  | 'male_latino'
+  | 'female_latina'
+  | 'male_white'
+  | 'female_white'
+  | 'male_afro'
+  | 'female_afro';
+
+export const CROQUIS_MODELS: {
+  key: GenderModel;
+  gender: 'male' | 'female';
+  title: string;
+  subtitle: string;
+  badge: string;
+  frontImage: any;
+  backImage: any;
+}[] = [
+  {
+    key: 'male',
+    gender: 'male',
+    title: 'Hombre Asiático (Atlético & Definido)',
+    subtitle: 'Estructura esbelta y definida, proporciones atléticas y porte moderno.',
+    badge: 'ASIÁTICO FIT',
+    frontImage: require('../assets/croquis/male_asian_front.jpg'),
+    backImage: require('../assets/croquis/male_asian_back.jpg'),
+  },
+  {
+    key: 'female',
+    gender: 'female',
+    title: 'Mujer Asiática (Fit & Esbelta)',
+    subtitle: 'Silueta estilizada y tonificada, cintura esculpida y porte elegante.',
+    badge: 'FITNESS ASIÁTICA',
+    frontImage: require('../assets/croquis/female_asian_front.jpg'),
+    backImage: require('../assets/croquis/female_asian_back.jpg'),
+  },
+  {
+    key: 'male_latino',
+    gender: 'male',
+    title: 'Hombre Latino (Físico Atlético)',
+    subtitle: 'Complexión atlética y definida, piel trigueña cálida y hombros dominantes.',
+    badge: 'LATINO FIT',
+    frontImage: require('../assets/croquis/male_latino_front.jpg'),
+    backImage: require('../assets/croquis/male_latino_back.jpg'),
+  },
+  {
+    key: 'female_latina',
+    gender: 'female',
+    title: 'Mujer Latina (Curvas & Tono)',
+    subtitle: 'Silueta tonificada y atlética, piel morena cálida y cintura definida.',
+    badge: 'LATINA FITNESS',
+    frontImage: require('../assets/croquis/female_latina_front.jpg'),
+    backImage: require('../assets/croquis/female_latina_back.jpg'),
+  },
+  {
+    key: 'male_white',
+    gender: 'male',
+    title: 'Hombre Caucásico (Fuerza & Definición)',
+    subtitle: 'Estructura muscular definida, hombros amplios y complexión estilizada.',
+    badge: 'ATLETA CLARO',
+    frontImage: require('../assets/croquis/male_white_front.jpg'),
+    backImage: require('../assets/croquis/male_white_back.jpg'),
+  },
+  {
+    key: 'female_white',
+    gender: 'female',
+    title: 'Mujer Caucásica (Fit & Esbelta)',
+    subtitle: 'Proporciones armónicas y tonificadas, porte fitness y cintura esculpida.',
+    badge: 'FITNESS CLARA',
+    frontImage: require('../assets/croquis/female_white_front.jpg'),
+    backImage: require('../assets/croquis/female_white_back.jpg'),
+  },
+  {
+    key: 'male_afro',
+    gender: 'male',
+    title: 'Hombre Afro (Potencia & Masa)',
+    subtitle: 'Musculatura densa, hombros dominantes y estética imponente.',
+    badge: 'POTENCIA AFRO',
+    frontImage: require('../assets/croquis/male_afro_front.jpg'),
+    backImage: require('../assets/croquis/male_afro_back.jpg'),
+  },
+  {
+    key: 'female_afro',
+    gender: 'female',
+    title: 'Mujer Afro (Fuerza & Definición)',
+    subtitle: 'Silueta atlética y estilizada, glúteos y piernas torneadas con porte elegante.',
+    badge: 'FUERZA AFRO',
+    frontImage: require('../assets/croquis/female_afro_front.jpg'),
+    backImage: require('../assets/croquis/female_afro_back.jpg'),
+  },
+];
 
 export interface BodyPartInfo {
   key: BodyPartKey;
@@ -287,6 +379,14 @@ export default function MeasureScreen() {
   // Parte seleccionada para ingresar/editar medida
   const [selectedPart, setSelectedPart] = useState<BodyPartKey | null>(null);
 
+  useEffect(() => {
+    const isAnyOpen = isGifFullscreen || genderModalOpen || weightModalOpen || Boolean(selectedPart);
+    useStore.getState().setModalOpen(isAnyOpen);
+    return () => {
+      useStore.getState().setModalOpen(false);
+    };
+  }, [isGifFullscreen, genderModalOpen, weightModalOpen, selectedPart]);
+
   // Animación de transición entre pestañas
   const tabContentFade = useRef(new Animated.Value(1)).current;
   const tabContentSlide = useRef(new Animated.Value(0)).current;
@@ -324,9 +424,24 @@ export default function MeasureScreen() {
     setSelectedChartPart(partKey);
   };
 
+  const isSwitchingTabRef = useRef(false);
+  const handleScrollEndDrag = (event: any) => {
+    const offsetY = event.nativeEvent.contentOffset.y;
+    const velocityY = event.nativeEvent.velocity?.y || 0;
+    if ((offsetY < -32 || (offsetY <= 0 && velocityY < -0.28)) && !isSwitchingTabRef.current) {
+      isSwitchingTabRef.current = true;
+      setTab((prev) => (prev === 0 ? 1 : 0));
+      setTimeout(() => {
+        isSwitchingTabRef.current = false;
+      }, 700);
+    }
+  };
+
   return (
     <View style={[measureStyles.rootContainer, { backgroundColor: C.bg }]}>
       <ScrollView
+        onScrollEndDrag={handleScrollEndDrag}
+        scrollEventThrottle={16}
         contentContainerStyle={measureStyles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -613,6 +728,7 @@ function AnimeBodyMapCard({
   const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
   const registeredCount = Object.keys(measurements).length;
   const { width: windowWidth } = useWindowDimensions();
+  const currentModelDef = CROQUIS_MODELS.find((m) => m.key === genderModel) || CROQUIS_MODELS[0];
   // Escala proporcional exacta al lienzo nativo 516x1024 de las ilustraciones
   const canvasWidth = Math.round(Math.min(308, Math.max(252, windowWidth - 64)));
   const canvasHeight = Math.round(canvasWidth * (1024 / 516));
@@ -651,14 +767,14 @@ function AnimeBodyMapCard({
                   style={measureStyles.modelIconBadge}
                 >
                   <Ionicons
-                    name={genderModel === 'male' ? 'barbell' : 'sparkles'}
+                    name={currentModelDef.gender === 'male' ? 'barbell' : 'sparkles'}
                     size={11}
                     color="#FFFFFF"
                   />
                 </LinearGradient>
                 <View style={{ flex: 1 }}>
                   <Text style={[measureStyles.croquisSelectorTitle, palette.isDark && { color: '#FFFFFF' }]} numberOfLines={1}>
-                    {genderModel === 'male' ? 'Hombre (Musculoso)' : 'Mujer (Esbelta / Fit)'}
+                    {currentModelDef.title}
                   </Text>
                   <Text style={[measureStyles.croquisSelectorHint, { color: palette.primary }]}>
                     Cambiar silueta anime ▾
@@ -1013,32 +1129,6 @@ function GenderModelSelectModal({
   const palette = getActivePalette({ activePaletteId, customPalettes });
   const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
 
-  const models: {
-    key: GenderModel;
-    title: string;
-    subtitle: string;
-    badge: string;
-    icon: any;
-    colors: readonly [string, string];
-  }[] = [
-    {
-      key: 'male',
-      title: 'Hombre (Musculoso / V-Taper)',
-      subtitle: 'Proporciones atléticas masculinas: hombros amplios, espalda V, pecho firme y piernas definidas.',
-      badge: 'ESTILO SHONEN',
-      icon: 'barbell-outline',
-      colors: [palette.primary, palette.secondary || palette.primary] as const,
-    },
-    {
-      key: 'female',
-      title: 'Mujer (Esbelta / Fit Hourglass)',
-      subtitle: 'Proporciones atléticas femeninas: cintura esbelta, glúteos torneados y silueta tonificada.',
-      badge: 'ESTILO FITNESS FIT',
-      icon: 'sparkles-outline',
-      colors: [palette.accent || palette.primary, palette.primary] as const,
-    },
-  ];
-
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={measureStyles.modalBackdropOverlay} onPress={onClose}>
@@ -1057,8 +1147,12 @@ function GenderModelSelectModal({
             Selecciona el modelo anatómico estilizado que mejor represente tus objetivos físicos:
           </Text>
 
-          <View style={{ gap: 10, marginTop: 14 }}>
-            {models.map((m) => {
+          <ScrollView
+            style={{ maxHeight: 440, marginTop: 10 }}
+            contentContainerStyle={{ gap: 12, paddingVertical: 10, paddingHorizontal: 4 }}
+            showsVerticalScrollIndicator={false}
+          >
+            {CROQUIS_MODELS.map((m) => {
               const active = currentModel === m.key;
               return (
                 <Pressable
@@ -1077,28 +1171,37 @@ function GenderModelSelectModal({
                     pressed && s.btnPressed,
                   ]}
                 >
-                  <LinearGradient
-                    colors={m.colors}
-                    style={measureStyles.modelOptionIconGradient}
+                  {/* BADGE "ACTIVO" EN LA ESQUINA SUPERIOR DERECHA SOBRESALIENDO */}
+                  {active && (
+                    <View style={[measureStyles.activeModelTag, { backgroundColor: palette.primary }]}>
+                      <Text style={measureStyles.activeModelTagText}>ACTIVO</Text>
+                    </View>
+                  )}
+
+                  {/* PREVISUALIZACIÓN DE FRENTE DEL CROQUIS (CABEZA COMPLETA VISIBLE) */}
+                  <View
+                    style={[
+                      measureStyles.modelOptionPreviewWrap,
+                      active && { borderColor: palette.primary },
+                    ]}
                   >
-                    <Ionicons name={m.icon} size={22} color="#FFFFFF" />
-                  </LinearGradient>
+                    <Image
+                      source={m.frontImage}
+                      style={measureStyles.modelOptionPreviewImage}
+                      resizeMode="cover"
+                    />
+                  </View>
 
                   <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                      <Text style={measureStyles.modelOptionTitle}>{m.title}</Text>
-                      {active && (
-                        <View style={[measureStyles.activeModelTag, { backgroundColor: palette.primary }]}>
-                          <Text style={measureStyles.activeModelTagText}>ACTIVO</Text>
-                        </View>
-                      )}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
+                      <Text style={measureStyles.modelOptionTitle} numberOfLines={1}>{m.title}</Text>
                     </View>
-                    <Text style={measureStyles.modelOptionSubtitle}>{m.subtitle}</Text>
+                    <Text style={measureStyles.modelOptionSubtitle} numberOfLines={2}>{m.subtitle}</Text>
                   </View>
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
@@ -1129,16 +1232,9 @@ function AnimeBodyVector({
   const palette = getActivePalette({ activePaletteId, customPalettes });
   const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
 
-  const imageSource =
-    genderModel === 'male'
-      ? view === 'front'
-        ? require('../assets/croquis/male_front.png')
-        : require('../assets/croquis/male_back.png')
-      : view === 'front'
-      ? require('../assets/croquis/female_front.png')
-      : require('../assets/croquis/female_back.png');
-
-  const isMale = genderModel === 'male';
+  const modelDef = CROQUIS_MODELS.find((m) => m.key === genderModel) || CROQUIS_MODELS[0];
+  const imageSource = view === 'front' ? modelDef.frontImage : modelDef.backImage;
+  const isMale = modelDef.gender === 'male';
 
   // Renderiza área anatómica proporcional (516x1024) únicamente si corresponde a la vista activa (Frontal o Posterior)
   const renderMuscleTarget = (
@@ -1244,7 +1340,7 @@ function AnimeBodyVector({
       <Image
         source={imageSource}
         style={[measureStyles.croquisIllustrationImage, { width, height }]}
-        resizeMode="cover"
+        resizeMode="stretch"
         fadeDuration={0}
       />
 
@@ -1275,43 +1371,43 @@ function AnimeBodyVector({
           <G>
             {isMale ? (
               <>
-                {renderMuscleTarget('chest', 'M 170.0 215.2 Q 174 206 184.1 206.9 L 209.9 209.1 Q 220 210 228.4 211.8 L 249.6 216.2 Q 258 218 266.4 216.2 L 287.6 211.8 Q 296 210 306.1 209.1 L 331.9 206.9 Q 342 206 346.0 215.2 L 356.0 238.8 Q 360 248 357.8 258.3 L 352.2 284.7 Q 350 295 339.4 297.4 L 312.6 303.6 Q 302 306 292.3 302.9 L 267.7 295.1 Q 258 292 248.3 295.1 L 223.7 302.9 Q 214 306 203.4 303.6 L 176.6 297.4 Q 166 295 163.8 284.7 L 158.2 258.3 Q 156 248 160.0 238.8 Z', 234, 254, true)}
-                {renderMuscleTarget('waist', 'M 166.0 302.1 Q 166 297 176.6 299.4 L 203.4 305.6 Q 214 308 223.7 305.1 L 248.3 297.9 Q 258 295 267.7 297.9 L 292.3 305.1 Q 302 308 312.6 305.6 L 339.4 299.4 Q 350 297 350.0 302.1 L 350.0 314.9 Q 350 320 346.9 334.3 L 339.1 370.7 Q 336 385 335.6 399.3 L 334.4 435.7 Q 334 450 317.3 454.0 L 274.7 464.0 Q 258 468 241.3 464.0 L 198.7 454.0 Q 182 450 181.6 435.7 L 180.4 399.3 Q 180 385 176.9 370.7 L 169.1 334.3 Q 166 320 166.0 314.9 Z', 258, 382, true)}
-                {renderMuscleTarget('right_arm', 'M 165.1 213.7 Q 168 204 160.1 205.3 L 139.9 208.7 Q 132 210 127.2 215.7 L 114.8 230.3 Q 110 236 107.4 244.6 L 100.6 266.4 Q 98 275 95.4 283.8 L 88.6 306.2 Q 86 315 84.7 323.1 L 81.3 343.9 Q 80 352 87.5 354.2 L 106.5 359.8 Q 114 362 119.7 360.5 L 134.3 356.5 Q 140 355 143.5 347.3 L 152.5 327.7 Q 156 320 157.5 313.8 L 161.5 298.2 Q 163 292 161.2 282.3 L 156.8 257.7 Q 155 248 157.9 238.3 Z', 124, 296, true)}
-                {renderMuscleTarget('left_arm', 'M 350.9 213.7 Q 348 204 355.9 205.3 L 376.1 208.7 Q 384 210 388.8 215.7 L 401.2 230.3 Q 406 236 408.6 244.6 L 415.4 266.4 Q 418 275 420.6 283.8 L 427.4 306.2 Q 430 315 431.3 323.1 L 434.7 343.9 Q 436 352 428.5 354.2 L 409.5 359.8 Q 402 362 396.3 360.5 L 381.7 356.5 Q 376 355 372.5 347.3 L 363.5 327.7 Q 360 320 358.5 313.8 L 354.5 298.2 Q 353 292 354.8 282.3 L 359.2 257.7 Q 361 248 358.1 238.3 Z', 392, 296, true)}
-                {renderMuscleTarget('right_thigh', 'M 172.3 467.3 Q 178 453 186.8 462.2 L 209.2 485.8 Q 218 495 225.5 505.3 L 244.5 531.7 Q 252 542 250.2 550.4 L 245.8 571.6 Q 244 580 240.0 593.2 L 230.0 626.8 Q 226 640 222.9 652.1 L 215.1 682.9 Q 212 695 205.8 697.0 L 190.2 702.0 Q 184 704 177.2 702.0 L 159.8 697.0 Q 153 695 150.6 685.1 L 144.4 659.9 Q 142 650 141.3 636.8 L 139.7 603.2 Q 139 590 141.9 574.2 L 149.1 533.8 Q 152 518 157.7 503.7 Z', 190, 585, true)}
-                {renderMuscleTarget('left_thigh', 'M 343.7 467.3 Q 338 453 329.2 462.2 L 306.8 485.8 Q 298 495 290.5 505.3 L 271.5 531.7 Q 264 542 265.8 550.4 L 270.2 571.6 Q 272 580 276.0 593.2 L 286.0 626.8 Q 290 640 293.1 652.1 L 300.9 682.9 Q 304 695 310.2 697.0 L 325.8 702.0 Q 332 704 338.8 702.0 L 356.2 697.0 Q 363 695 365.4 685.1 L 371.6 659.9 Q 374 650 374.7 636.8 L 376.3 603.2 Q 377 590 374.1 574.2 L 366.9 533.8 Q 364 518 358.3 503.7 Z', 326, 585, true)}
-                {renderMuscleTarget('right_forearm', 'M 87.5 356.2 Q 80 354 77.4 360.2 L 70.6 375.8 Q 68 382 66.7 390.4 L 63.3 411.6 Q 62 420 61.1 427.7 L 58.9 447.3 Q 58 455 58.4 461.6 L 59.6 478.4 Q 60 485 66.6 485.4 L 83.4 486.6 Q 90 487 94.8 477.8 L 107.2 454.2 Q 112 445 116.6 434.0 L 128.4 406.0 Q 133 395 134.5 386.6 L 138.5 365.4 Q 140 357 134.3 358.5 L 119.7 362.5 Q 114 364 106.5 361.8 Z', 96, 420, false)}
-                {renderMuscleTarget('left_forearm', 'M 428.5 356.2 Q 436 354 438.6 360.2 L 445.4 375.8 Q 448 382 449.3 390.4 L 452.7 411.6 Q 454 420 454.9 427.7 L 457.1 447.3 Q 458 455 457.6 461.6 L 456.4 478.4 Q 456 485 449.4 485.4 L 432.6 486.6 Q 426 487 421.2 477.8 L 408.8 454.2 Q 404 445 399.4 434.0 L 387.6 406.0 Q 383 395 381.5 386.6 L 377.5 365.4 Q 376 357 381.7 358.5 L 396.3 362.5 Q 402 364 409.5 361.8 Z', 420, 420, false)}
-                {renderMuscleTarget('right_calf', 'M 151.4 715.0 Q 154 708 166.3 708.0 L 197.7 708.0 Q 210 708 210.4 720.5 L 211.6 752.5 Q 212 765 210.2 777.1 L 205.8 807.9 Q 204 820 200.0 830.6 L 190.0 857.4 Q 186 868 183.6 874.6 L 177.4 891.4 Q 175 898 168.8 898.0 L 153.2 898.0 Q 147 898 145.5 887.4 L 141.5 860.6 Q 140 850 138.2 835.7 L 133.8 799.3 Q 132 785 134.2 775.1 L 139.8 749.9 Q 142 740 144.6 733.0 Z', 173, 795, false)}
-                {renderMuscleTarget('left_calf', 'M 364.6 715.0 Q 362 708 349.7 708.0 L 318.3 708.0 Q 306 708 305.6 720.5 L 304.4 752.5 Q 304 765 305.8 777.1 L 310.2 807.9 Q 312 820 316.0 830.6 L 326.0 857.4 Q 330 868 332.4 874.6 L 338.6 891.4 Q 341 898 347.2 898.0 L 362.8 898.0 Q 369 898 370.5 887.4 L 374.5 860.6 Q 376 850 377.8 835.7 L 382.2 799.3 Q 384 785 381.8 775.1 L 376.2 749.9 Q 374 740 371.4 733.0 Z', 343, 795, false)}
+                {renderMuscleTarget('chest', 'M 263 192 Q 306 198 352 222 Q 360 260 354 316 Q 310 334 263 312 Q 216 334 172 316 Q 166 260 174 222 Q 220 198 263 192 Z', 263, 260, true)}
+                {renderMuscleTarget('waist', 'M 172 316 Q 216 334 263 312 Q 310 334 354 316 Q 344 380 342 410 Q 346 455 358 518 Q 312 524 263 530 Q 214 524 168 518 Q 180 455 184 410 Q 182 380 172 316 Z', 263, 415, true)}
+                {renderMuscleTarget('right_arm', 'M 174 222 Q 138 224 120 258 Q 112 310 106 372 L 154 372 Q 156 335 172 316 Z', 134, 292, true)}
+                {renderMuscleTarget('left_arm', 'M 352 222 Q 388 224 406 258 Q 414 310 420 372 L 372 372 Q 370 335 354 316 Z', 392, 292, true)}
+                {renderMuscleTarget('right_thigh', 'M 168 518 Q 150 580 146 640 Q 146 690 152 735 L 220 735 Q 234 690 248 640 Q 256 585 261 530 Q 214 524 168 518 Z', 198, 630, true)}
+                {renderMuscleTarget('left_thigh', 'M 265 530 Q 312 524 358 518 Q 376 580 380 640 Q 380 690 374 735 L 306 735 Q 292 690 278 640 Q 270 585 265 530 Z', 328, 630, true)}
+                {renderMuscleTarget('right_forearm', 'M 96 372 L 156 372 Q 146 425 124 480 L 80 480 Q 76 430 96 372 Z', 114, 426, false)}
+                {renderMuscleTarget('left_forearm', 'M 370 372 L 430 372 Q 450 430 446 480 L 402 480 Q 380 425 370 372 Z', 412, 426, false)}
+                {renderMuscleTarget('right_calf', 'M 152 746 L 220 746 Q 214 800 206 855 Q 196 895 186 925 L 142 925 Q 136 890 136 845 Q 138 790 152 746 Z', 174, 835, false)}
+                {renderMuscleTarget('left_calf', 'M 306 746 L 374 746 Q 388 790 390 845 Q 390 890 384 925 L 340 925 Q 330 895 320 855 Q 312 800 306 746 Z', 352, 835, false)}
                 {/* Líneas guía HUD (Hombre Frontal) */}
-                {renderHudCallout('chest', 'M 102 120 L 152 120 L 234 254')}
-                {renderHudCallout('right_arm', 'M 100 228 L 124 296')}
-                {renderHudCallout('left_arm', 'M 416 228 L 392 296')}
-                {renderHudCallout('waist', 'M 412 390 L 258 382')}
-                {renderHudCallout('right_thigh', 'M 104 628 L 190 585')}
-                {renderHudCallout('left_thigh', 'M 412 628 L 326 585')}
+                {renderHudCallout('chest', 'M 102 120 L 152 120 L 263 260')}
+                {renderHudCallout('right_arm', 'M 100 228 L 134 292')}
+                {renderHudCallout('left_arm', 'M 416 228 L 392 292')}
+                {renderHudCallout('waist', 'M 412 390 L 263 415')}
+                {renderHudCallout('right_thigh', 'M 104 628 L 198 630')}
+                {renderHudCallout('left_thigh', 'M 412 628 L 328 630')}
               </>
             ) : (
               <>
-                {renderMuscleTarget('chest', 'M 197.4 206.8 Q 202 196 206.4 209.0 L 217.6 242.0 Q 222 255 229.9 257.2 L 250.1 262.8 Q 258 265 265.9 262.8 L 286.1 257.2 Q 294 255 298.4 242.0 L 309.6 209.0 Q 314 196 318.6 206.8 L 330.4 234.2 Q 335 245 338.7 253.8 L 348.3 276.2 Q 352 285 350.7 293.8 L 347.3 316.2 Q 346 325 343.4 331.4 L 336.6 347.6 Q 334 354 325.4 351.8 L 303.6 346.2 Q 295 344 286.9 343.6 L 266.1 342.4 Q 258 342 249.9 342.4 L 229.1 343.6 Q 221 344 212.4 346.2 L 190.6 351.8 Q 182 354 179.4 347.6 L 172.6 331.4 Q 170 325 168.7 316.2 L 165.3 293.8 Q 164 285 167.7 276.2 L 177.3 253.8 Q 181 245 185.6 234.2 Z', 236, 290, true)}
-                {renderMuscleTarget('waist', 'M 184.2 363.1 Q 182 355 198.7 352.6 L 241.3 346.4 Q 258 344 274.7 346.4 L 317.3 352.6 Q 334 355 331.8 363.1 L 326.2 383.9 Q 324 392 326.6 399.5 L 333.4 418.5 Q 336 426 327.0 436.1 L 304.0 461.9 Q 295 472 286.9 472.9 L 266.1 475.1 Q 258 476 249.9 475.1 L 229.1 472.9 Q 221 472 212.0 461.9 L 189.0 436.1 Q 180 426 182.6 418.5 L 189.4 399.5 Q 192 392 189.8 383.9 Z', 258, 405, true)}
-                {renderMuscleTarget('right_arm', 'M 178.5 223.4 Q 182 204 173.2 205.8 L 150.8 210.2 Q 142 212 136.7 218.6 L 123.3 235.4 Q 118 242 116.2 251.5 L 111.8 275.5 Q 110 285 106.9 294.5 L 99.1 318.5 Q 96 328 93.8 336.1 L 88.2 356.9 Q 86 365 96.1 367.0 L 121.9 372.0 Q 132 374 136.4 364.3 L 147.6 339.7 Q 152 330 155.1 321.6 L 162.9 300.4 Q 166 292 169.5 272.6 Z', 130, 296, true)}
-                {renderMuscleTarget('left_arm', 'M 337.5 223.4 Q 334 204 342.8 205.8 L 365.2 210.2 Q 374 212 379.3 218.6 L 392.7 235.4 Q 398 242 399.8 251.5 L 404.2 275.5 Q 406 285 409.1 294.5 L 416.9 318.5 Q 420 328 422.2 336.1 L 427.8 356.9 Q 430 365 419.9 367.0 L 394.1 372.0 Q 384 374 379.6 364.3 L 368.4 339.7 Q 364 330 360.9 321.6 L 353.1 300.4 Q 350 292 346.5 272.6 Z', 386, 296, true)}
-                {renderMuscleTarget('right_thigh', 'M 169.8 443.6 Q 176 430 185.7 439.7 L 210.3 464.3 Q 220 474 226.2 489.6 L 241.8 529.4 Q 248 545 243.2 564.8 L 230.8 615.2 Q 226 635 222.5 648.2 L 213.5 681.8 Q 210 695 197.2 695.0 L 164.8 695.0 Q 152 695 148.9 681.8 L 141.1 648.2 Q 138 635 136.9 619.6 L 134.1 580.4 Q 133 565 136.3 548.9 L 144.7 508.1 Q 148 492 154.2 478.4 Z', 186, 578, true)}
-                {renderMuscleTarget('left_thigh', 'M 346.2 443.6 Q 340 430 330.3 439.7 L 305.7 464.3 Q 296 474 289.8 489.6 L 274.2 529.4 Q 268 545 272.8 564.8 L 285.2 615.2 Q 290 635 293.5 648.2 L 302.5 681.8 Q 306 695 318.8 695.0 L 351.2 695.0 Q 364 695 367.1 681.8 L 374.9 648.2 Q 378 635 379.1 619.6 L 381.9 580.4 Q 383 565 379.7 548.9 L 371.3 508.1 Q 368 492 361.8 478.4 Z', 330, 578, true)}
-                {renderMuscleTarget('right_forearm', 'M 96.1 368.0 Q 86 366 82.0 376.1 L 72.0 401.9 Q 68 412 66.2 422.6 L 61.8 449.4 Q 60 460 60.0 467.3 L 60.0 485.7 Q 60 493 66.2 493.4 L 81.8 494.6 Q 88 495 92.8 484.0 L 105.2 456.0 Q 110 445 114.8 429.6 L 127.2 390.4 Q 132 375 121.9 373.0 Z', 94, 430, false)}
-                {renderMuscleTarget('left_forearm', 'M 419.9 368.0 Q 430 366 434.0 376.1 L 444.0 401.9 Q 448 412 449.8 422.6 L 454.2 449.4 Q 456 460 456.0 467.3 L 456.0 485.7 Q 456 493 449.8 493.4 L 434.2 494.6 Q 428 495 423.2 484.0 L 410.8 456.0 Q 406 445 401.2 429.6 L 388.8 390.4 Q 384 375 394.1 373.0 Z', 422, 430, false)}
-                {renderMuscleTarget('right_calf', 'M 149.6 712.7 Q 152 705 164.8 705.0 L 197.2 705.0 Q 210 705 210.4 718.2 L 211.6 751.8 Q 212 765 210.2 777.1 L 205.8 807.9 Q 204 820 200.5 830.6 L 191.5 857.4 Q 188 868 185.4 875.3 L 178.6 893.7 Q 176 901 169.6 901.0 L 153.4 901.0 Q 147 901 145.0 889.8 L 140.0 861.2 Q 138 850 136.2 835.7 L 131.8 799.3 Q 130 785 132.4 775.1 L 138.6 749.9 Q 141 740 143.4 732.3 Z', 173, 795, false)}
-                {renderMuscleTarget('left_calf', 'M 366.4 712.7 Q 364 705 351.2 705.0 L 318.8 705.0 Q 306 705 305.6 718.2 L 304.4 751.8 Q 304 765 305.8 777.1 L 310.2 807.9 Q 312 820 315.5 830.6 L 324.5 857.4 Q 328 868 330.6 875.3 L 337.4 893.7 Q 340 901 346.4 901.0 L 362.6 901.0 Q 369 901 371.0 889.8 L 376.0 861.2 Q 378 850 379.8 835.7 L 384.2 799.3 Q 386 785 383.6 775.1 L 377.4 749.9 Q 375 740 372.6 732.3 Z', 343, 795, false)}
+                {renderMuscleTarget('chest', 'M 263 195 Q 306 200 348 225 Q 358 270 350 326 Q 310 342 263 316 Q 216 342 176 326 Q 168 270 178 225 Q 220 200 263 195 Z', 263, 266, true)}
+                {renderMuscleTarget('waist', 'M 176 326 Q 216 342 263 316 Q 310 342 350 326 Q 338 380 336 410 Q 344 460 364 518 Q 314 524 263 530 Q 212 524 162 518 Q 182 460 190 410 Q 188 380 176 326 Z', 263, 420, true)}
+                {renderMuscleTarget('right_arm', 'M 178 225 Q 142 226 126 258 Q 118 310 112 372 L 154 372 Q 158 340 176 326 Z', 136, 292, true)}
+                {renderMuscleTarget('left_arm', 'M 348 225 Q 384 226 400 258 Q 408 310 414 372 L 372 372 Q 368 340 350 326 Z', 390, 292, true)}
+                {renderMuscleTarget('right_thigh', 'M 162 518 Q 146 580 144 640 Q 144 690 150 735 L 220 735 Q 234 690 248 640 Q 256 585 261 530 Q 212 524 162 518 Z', 196, 630, true)}
+                {renderMuscleTarget('left_thigh', 'M 265 530 Q 314 524 364 518 Q 380 580 382 640 Q 382 690 376 735 L 306 735 Q 292 690 278 640 Q 270 585 265 530 Z', 330, 630, true)}
+                {renderMuscleTarget('right_forearm', 'M 102 372 L 156 372 Q 146 425 126 480 L 84 480 Q 82 430 102 372 Z', 116, 426, false)}
+                {renderMuscleTarget('left_forearm', 'M 370 372 L 424 372 Q 444 430 442 480 L 400 480 Q 380 425 370 372 Z', 410, 426, false)}
+                {renderMuscleTarget('right_calf', 'M 150 746 L 220 746 Q 214 800 206 855 Q 196 895 186 925 L 142 925 Q 136 890 136 845 Q 138 790 150 746 Z', 174, 835, false)}
+                {renderMuscleTarget('left_calf', 'M 306 746 L 376 746 Q 388 790 390 845 Q 390 890 384 925 L 340 925 Q 330 895 320 855 Q 312 800 306 746 Z', 352, 835, false)}
                 {/* Líneas guía HUD (Mujer Frontal) */}
-                {renderHudCallout('chest', 'M 102 120 L 152 120 L 236 290')}
-                {renderHudCallout('right_arm', 'M 100 228 L 130 296')}
-                {renderHudCallout('left_arm', 'M 416 228 L 386 296')}
-                {renderHudCallout('waist', 'M 412 390 L 258 405')}
-                {renderHudCallout('right_thigh', 'M 104 628 L 186 578')}
-                {renderHudCallout('left_thigh', 'M 412 628 L 330 578')}
+                {renderHudCallout('chest', 'M 102 120 L 152 120 L 263 266')}
+                {renderHudCallout('right_arm', 'M 100 228 L 136 292')}
+                {renderHudCallout('left_arm', 'M 416 228 L 390 292')}
+                {renderHudCallout('waist', 'M 412 390 L 263 420')}
+                {renderHudCallout('right_thigh', 'M 104 628 L 196 630')}
+                {renderHudCallout('left_thigh', 'M 412 628 L 330 630')}
               </>
             )}
           </G>
@@ -1324,43 +1420,43 @@ function AnimeBodyVector({
           <G>
             {isMale ? (
               <>
-                {renderMuscleTarget('back', 'M 211.7 173.1 Q 224 165 231.5 163.9 L 250.5 161.1 Q 258 160 265.5 161.1 L 284.5 163.9 Q 292 165 304.3 173.1 L 335.7 193.9 Q 348 202 351.5 212.6 L 360.5 239.4 Q 364 250 363.6 261.0 L 362.4 289.0 Q 362 300 357.6 314.3 L 346.4 350.7 Q 342 365 340.0 375.3 L 335.0 401.7 Q 333 412 333.4 417.7 L 334.6 432.3 Q 335 438 318.1 437.6 L 274.9 436.4 Q 258 436 241.1 436.4 L 197.9 437.6 Q 181 438 181.4 432.3 L 182.6 417.7 Q 183 412 181.0 401.7 L 176.0 375.3 Q 174 365 169.6 350.7 L 158.4 314.3 Q 154 300 153.6 289.0 L 152.4 261.0 Q 152 250 155.5 239.4 L 164.5 212.6 Q 168 202 180.3 193.9 Z', 258, 292, true)}
-                {renderMuscleTarget('glutes', 'M 174.5 448.4 Q 178 440 195.6 439.6 L 240.4 438.4 Q 258 438 275.6 438.4 L 320.4 439.6 Q 338 440 341.5 448.4 L 350.5 469.6 Q 354 478 354.0 487.7 L 354.0 512.3 Q 354 522 349.6 529.0 L 338.4 547.0 Q 334 554 325.6 555.3 L 304.4 558.7 Q 296 560 287.6 556.5 L 266.4 547.5 Q 258 544 249.6 547.5 L 228.4 556.5 Q 220 560 211.6 558.7 L 190.4 555.3 Q 182 554 177.6 547.0 L 166.4 529.0 Q 162 522 162.0 512.3 L 162.0 487.7 Q 162 478 165.5 469.6 Z', 288, 502, true)}
-                {renderMuscleTarget('right_forearm', 'M 100.3 357.8 Q 90 356 86.5 364.6 L 77.5 386.4 Q 74 395 72.2 406.0 L 67.8 434.0 Q 66 445 65.8 455.3 L 65.2 481.7 Q 65 492 71.2 492.7 L 86.8 494.3 Q 93 495 98.1 484.7 L 110.9 458.3 Q 116 448 119.7 438.3 L 129.3 413.7 Q 133 404 133.9 395.2 L 136.1 372.8 Q 137 364 126.7 362.2 Z', 99, 426, true)}
-                {renderMuscleTarget('left_forearm', 'M 415.7 357.8 Q 426 356 429.5 364.6 L 438.5 386.4 Q 442 395 443.8 406.0 L 448.2 434.0 Q 450 445 450.2 455.3 L 450.8 481.7 Q 451 492 444.8 492.7 L 429.2 494.3 Q 423 495 417.9 484.7 L 405.1 458.3 Q 400 448 396.3 438.3 L 386.7 413.7 Q 383 404 382.1 395.2 L 379.9 372.8 Q 379 364 389.3 362.2 Z', 417, 426, true)}
-                {renderMuscleTarget('right_calf', 'M 154.5 716.1 Q 158 708 169.9 708.0 L 200.1 708.0 Q 212 708 212.9 720.5 L 215.1 752.5 Q 216 765 214.7 776.0 L 211.3 804.0 Q 210 815 205.6 826.0 L 194.4 854.0 Q 190 865 186.7 873.1 L 178.3 893.9 Q 175 902 169.1 902.0 L 153.9 902.0 Q 148 902 146.5 891.7 L 142.5 865.3 Q 141 855 139.2 841.8 L 134.8 808.2 Q 133 795 135.0 784.0 L 140.0 756.0 Q 142 745 145.5 736.9 Z', 175, 795, true)}
-                {renderMuscleTarget('left_calf', 'M 361.5 716.1 Q 358 708 346.1 708.0 L 315.9 708.0 Q 304 708 303.1 720.5 L 300.9 752.5 Q 300 765 301.3 776.0 L 304.7 804.0 Q 306 815 310.4 826.0 L 321.6 854.0 Q 326 865 329.3 873.1 L 337.7 893.9 Q 341 902 346.9 902.0 L 362.1 902.0 Q 368 902 369.5 891.7 L 373.5 865.3 Q 375 855 376.8 841.8 L 381.2 808.2 Q 383 795 381.0 784.0 L 376.0 756.0 Q 374 745 370.5 736.9 Z', 341, 795, true)}
-                {renderMuscleTarget('right_arm', 'M 162.9 214.1 Q 166 204 158.5 204.9 L 139.5 207.1 Q 132 208 126.7 214.2 L 113.3 229.8 Q 108 236 105.4 246.8 L 98.6 274.2 Q 96 285 94.7 300.4 L 91.3 339.6 Q 90 355 100.1 356.5 L 125.9 360.5 Q 136 362 140.0 351.7 L 150.0 325.3 Q 154 315 153.6 300.7 L 152.4 264.3 Q 152 250 155.1 239.9 Z', 124, 292, false)}
-                {renderMuscleTarget('left_arm', 'M 353.1 214.1 Q 350 204 357.5 204.9 L 376.5 207.1 Q 384 208 389.3 214.2 L 402.7 229.8 Q 408 236 410.6 246.8 L 417.4 274.2 Q 420 285 421.3 300.4 L 424.7 339.6 Q 426 355 415.9 356.5 L 390.1 360.5 Q 380 362 376.0 351.7 L 366.0 325.3 Q 362 315 362.4 300.7 L 363.6 264.3 Q 364 250 360.9 239.9 Z', 392, 292, false)}
-                {renderMuscleTarget('right_thigh', 'M 157.2 545.9 Q 162 532 166.4 537.1 L 177.6 549.9 Q 182 555 189.9 556.5 L 210.1 560.5 Q 218 562 225.9 560.7 L 246.1 557.3 Q 254 556 250.0 573.4 L 240.0 617.6 Q 236 635 231.2 650.4 L 218.8 689.6 Q 214 705 201.7 705.0 L 170.3 705.0 Q 158 705 155.4 695.1 L 148.6 669.9 Q 146 660 144.7 645.7 L 141.3 609.3 Q 140 595 144.8 581.1 Z', 190, 625, false)}
-                {renderMuscleTarget('left_thigh', 'M 358.8 545.9 Q 354 532 349.6 537.1 L 338.4 549.9 Q 334 555 326.1 556.5 L 305.9 560.5 Q 298 562 290.1 560.7 L 269.9 557.3 Q 262 556 266.0 573.4 L 276.0 617.6 Q 280 635 284.8 650.4 L 297.2 689.6 Q 302 705 314.3 705.0 L 345.7 705.0 Q 358 705 360.6 695.1 L 367.4 669.9 Q 370 660 371.3 645.7 L 374.7 609.3 Q 376 595 371.2 581.1 Z', 326, 625, false)}
+                {renderMuscleTarget('back', 'M 263 188 Q 310 198 358 220 Q 368 275 360 335 Q 348 390 340 432 Q 263 438 186 432 Q 178 390 166 335 Q 158 275 168 220 Q 216 198 263 188 Z', 263, 312, true)}
+                {renderMuscleTarget('glutes', 'M 186 432 Q 263 438 340 432 Q 358 470 360 515 Q 358 555 350 572 Q 312 586 263 566 Q 214 586 176 572 Q 168 555 166 515 Q 168 470 186 432 Z', 263, 502, true)}
+                {renderMuscleTarget('right_arm', 'M 168 220 Q 138 224 120 258 Q 112 310 106 372 L 154 372 Q 156 335 166 315 Q 162 270 168 220 Z', 134, 292, false)}
+                {renderMuscleTarget('left_arm', 'M 358 220 Q 388 224 406 258 Q 414 310 420 372 L 372 372 Q 370 335 360 315 Q 364 270 358 220 Z', 392, 292, false)}
+                {renderMuscleTarget('right_thigh', 'M 176 572 Q 214 586 261 566 Q 252 620 242 670 Q 230 710 220 746 L 152 746 Q 146 710 146 670 Q 150 620 162 578 Q 169 574 176 572 Z', 198, 655, false)}
+                {renderMuscleTarget('left_thigh', 'M 265 566 Q 312 586 350 572 Q 357 574 364 578 Q 376 620 380 670 Q 380 710 374 746 L 306 746 Q 296 710 284 670 Q 274 620 265 566 Z', 328, 655, false)}
+                {renderMuscleTarget('right_forearm', 'M 106 372 L 154 372 Q 146 426 130 482 L 82 482 Q 78 430 106 372 Z', 110, 430, true)}
+                {renderMuscleTarget('left_forearm', 'M 372 372 L 420 372 Q 448 430 444 482 L 396 482 Q 380 426 372 372 Z', 416, 430, true)}
+                {renderMuscleTarget('right_calf', 'M 152 746 L 220 746 Q 214 800 206 855 Q 196 895 186 925 L 142 925 Q 136 890 136 845 Q 138 790 152 746 Z', 174, 835, true)}
+                {renderMuscleTarget('left_calf', 'M 306 746 L 374 746 Q 388 790 390 845 Q 390 890 384 925 L 340 925 Q 330 895 320 855 Q 312 800 306 746 Z', 352, 835, true)}
                 {/* Líneas guía HUD (Hombre Posterior) */}
-                {renderHudCallout('back', 'M 104 120 L 154 120 L 258 292')}
-                {renderHudCallout('right_forearm', 'M 52 272 L 52 426 L 99 426')}
-                {renderHudCallout('left_forearm', 'M 464 272 L 464 426 L 417 426')}
-                {renderHudCallout('glutes', 'M 412 618 L 368 618 L 288 502')}
-                {renderHudCallout('right_calf', 'M 108 786 L 175 795')}
-                {renderHudCallout('left_calf', 'M 408 786 L 341 795')}
+                {renderHudCallout('back', 'M 104 120 L 154 120 L 263 312')}
+                {renderHudCallout('right_forearm', 'M 52 272 L 52 430 L 110 430')}
+                {renderHudCallout('left_forearm', 'M 464 272 L 464 430 L 416 430')}
+                {renderHudCallout('glutes', 'M 412 618 L 368 618 L 263 502')}
+                {renderHudCallout('right_calf', 'M 108 786 L 174 835')}
+                {renderHudCallout('left_calf', 'M 408 786 L 352 835')}
               </>
             ) : (
               <>
-                {renderMuscleTarget('back', 'M 203.0 188.8 Q 212 184 222.1 182.7 L 247.9 179.3 Q 258 178 268.1 179.3 L 293.9 182.7 Q 304 184 313.0 188.8 L 336.0 201.2 Q 345 206 347.4 219.0 L 353.6 252.0 Q 356 265 355.3 276.0 L 353.7 304.0 Q 353 315 348.4 327.5 L 336.6 359.5 Q 332 372 331.3 379.3 L 329.7 397.7 Q 329 405 330.5 410.9 L 334.5 426.1 Q 336 432 318.8 431.6 L 275.2 430.4 Q 258 430 240.8 430.4 L 197.2 431.6 Q 180 432 181.5 426.1 L 185.5 410.9 Q 187 405 186.3 397.7 L 184.7 379.3 Q 184 372 179.4 359.5 L 167.6 327.5 Q 163 315 162.3 304.0 L 160.7 276.0 Q 160 265 162.4 252.0 L 168.6 219.0 Q 171 206 180.0 201.2 Z', 258, 298, true)}
-                {renderMuscleTarget('glutes', 'M 171.8 443.7 Q 178 434 195.6 433.6 L 240.4 432.4 Q 258 432 275.6 432.4 L 320.4 433.6 Q 338 434 344.2 443.7 L 359.8 468.3 Q 366 478 366.9 488.3 L 369.1 514.7 Q 370 525 364.7 532.3 L 351.3 550.7 Q 346 558 335.9 559.3 L 310.1 562.7 Q 300 564 290.8 559.8 L 267.2 549.2 Q 258 545 248.8 549.2 L 225.2 559.8 Q 216 564 205.9 562.7 L 180.1 559.3 Q 170 558 164.7 550.7 L 151.3 532.3 Q 146 525 146.9 514.7 L 149.1 488.3 Q 150 478 156.2 468.3 Z', 288, 502, true)}
-                {renderMuscleTarget('right_forearm', 'M 100.1 367.8 Q 90 366 86.5 376.1 L 77.5 401.9 Q 74 412 72.2 422.1 L 67.8 447.9 Q 66 458 66.0 465.9 L 66.0 486.1 Q 66 494 71.7 494.2 L 86.3 494.8 Q 92 495 96.6 484.7 L 108.4 458.3 Q 113 448 118.1 431.7 L 130.9 390.3 Q 136 374 125.9 372.2 Z', 99, 430, true)}
-                {renderMuscleTarget('left_forearm', 'M 415.9 367.8 Q 426 366 429.5 376.1 L 438.5 401.9 Q 442 412 443.8 422.1 L 448.2 447.9 Q 450 458 450.0 465.9 L 450.0 486.1 Q 450 494 444.3 494.2 L 429.7 494.8 Q 424 495 419.4 484.7 L 407.6 458.3 Q 403 448 397.9 431.7 L 385.1 390.3 Q 380 374 390.1 372.2 Z', 417, 430, true)}
-                {renderMuscleTarget('right_calf', 'M 154.5 716.1 Q 158 708 170.3 708.0 L 201.7 708.0 Q 214 708 214.4 720.5 L 215.6 752.5 Q 216 765 214.7 776.7 L 211.3 806.3 Q 210 818 206.0 828.3 L 196.0 854.7 Q 192 865 188.7 873.1 L 180.3 893.9 Q 177 902 171.1 902.0 L 155.9 902.0 Q 150 902 148.2 891.7 L 143.8 865.3 Q 142 855 139.8 840.7 L 134.2 804.3 Q 132 790 134.2 780.1 L 139.8 754.9 Q 142 745 145.5 736.9 Z', 175, 795, true)}
-                {renderMuscleTarget('left_calf', 'M 361.5 716.1 Q 358 708 345.7 708.0 L 314.3 708.0 Q 302 708 301.6 720.5 L 300.4 752.5 Q 300 765 301.3 776.7 L 304.7 806.3 Q 306 818 310.0 828.3 L 320.0 854.7 Q 324 865 327.3 873.1 L 335.7 893.9 Q 339 902 344.9 902.0 L 360.1 902.0 Q 366 902 367.8 891.7 L 372.2 865.3 Q 374 855 376.2 840.7 L 381.8 804.3 Q 384 790 381.8 780.1 L 376.2 754.9 Q 374 745 370.5 736.9 Z', 341, 795, true)}
-                {renderMuscleTarget('right_arm', 'M 167.8 219.0 Q 170 206 162.1 208.2 L 141.9 213.8 Q 134 216 129.2 223.0 L 116.8 241.0 Q 112 248 109.8 260.5 L 104.2 292.5 Q 102 305 99.4 318.2 L 92.6 351.8 Q 90 365 100.1 366.5 L 125.9 370.5 Q 136 372 140.8 359.5 L 153.2 327.5 Q 158 315 158.4 304.0 L 159.6 276.0 Q 160 265 162.2 252.0 Z', 128, 295, false)}
-                {renderMuscleTarget('left_arm', 'M 348.2 219.0 Q 346 206 353.9 208.2 L 374.1 213.8 Q 382 216 386.8 223.0 L 399.2 241.0 Q 404 248 406.2 260.5 L 411.8 292.5 Q 414 305 416.6 318.2 L 423.4 351.8 Q 426 365 415.9 366.5 L 390.1 370.5 Q 380 372 375.2 359.5 L 362.8 327.5 Q 358 315 357.6 304.0 L 356.4 276.0 Q 356 265 353.8 252.0 Z', 388, 295, false)}
-                {renderMuscleTarget('right_thigh', 'M 144.2 544.3 Q 146 530 151.3 536.2 L 164.7 551.8 Q 170 558 180.1 559.3 L 205.9 562.7 Q 216 564 224.4 561.4 L 245.6 554.6 Q 254 552 250.5 569.6 L 241.5 614.4 Q 238 632 232.7 648.1 L 219.3 688.9 Q 214 705 201.7 705.0 L 170.3 705.0 Q 158 705 155.4 695.5 L 148.6 671.5 Q 146 662 144.2 647.3 L 139.8 609.7 Q 138 595 139.8 580.7 Z', 190, 625, false)}
-                {renderMuscleTarget('left_thigh', 'M 371.8 544.3 Q 370 530 364.7 536.2 L 351.3 551.8 Q 346 558 335.9 559.3 L 310.1 562.7 Q 300 564 291.6 561.4 L 270.4 554.6 Q 262 552 265.5 569.6 L 274.5 614.4 Q 278 632 283.3 648.1 L 296.7 688.9 Q 302 705 314.3 705.0 L 345.7 705.0 Q 358 705 360.6 695.5 L 367.4 671.5 Q 370 662 371.8 647.3 L 376.2 609.7 Q 378 595 376.2 580.7 Z', 326, 625, false)}
+                {renderMuscleTarget('back', 'M 263 192 Q 308 202 354 224 Q 362 275 352 335 Q 340 390 334 432 Q 263 438 192 432 Q 186 390 174 335 Q 164 275 172 224 Q 218 202 263 192 Z', 263, 315, true)}
+                {renderMuscleTarget('glutes', 'M 192 432 Q 263 438 334 432 Q 366 470 368 515 Q 366 558 354 574 Q 314 590 263 568 Q 212 590 172 574 Q 160 558 158 515 Q 160 470 192 432 Z', 263, 506, true)}
+                {renderMuscleTarget('right_arm', 'M 172 224 Q 142 226 126 258 Q 118 310 112 372 L 154 372 Q 158 340 170 325 Q 166 270 172 224 Z', 136, 292, false)}
+                {renderMuscleTarget('left_arm', 'M 354 224 Q 384 226 400 258 Q 408 310 414 372 L 372 372 Q 368 340 356 325 Q 360 270 354 224 Z', 390, 292, false)}
+                {renderMuscleTarget('right_thigh', 'M 172 574 Q 212 590 261 568 Q 254 620 244 670 Q 232 710 220 746 L 150 746 Q 146 710 146 670 Q 150 620 160 580 Q 166 576 172 574 Z', 196, 655, false)}
+                {renderMuscleTarget('left_thigh', 'M 265 568 Q 314 590 354 574 Q 360 576 366 580 Q 376 620 380 670 Q 380 710 376 746 L 306 746 Q 294 710 282 670 Q 272 620 265 568 Z', 330, 655, false)}
+                {renderMuscleTarget('right_forearm', 'M 112 372 L 154 372 Q 146 426 132 482 L 86 482 Q 82 430 112 372 Z', 114, 430, true)}
+                {renderMuscleTarget('left_forearm', 'M 372 372 L 414 372 Q 444 430 440 482 L 394 482 Q 380 426 372 372 Z', 412, 430, true)}
+                {renderMuscleTarget('right_calf', 'M 150 746 L 220 746 Q 214 800 206 855 Q 196 895 186 925 L 142 925 Q 136 890 136 845 Q 138 790 150 746 Z', 174, 835, true)}
+                {renderMuscleTarget('left_calf', 'M 306 746 L 376 746 Q 388 790 390 845 Q 390 890 384 925 L 340 925 Q 330 895 320 855 Q 312 800 306 746 Z', 352, 835, true)}
                 {/* Líneas guía HUD (Mujer Posterior) */}
-                {renderHudCallout('back', 'M 104 120 L 154 120 L 258 298')}
-                {renderHudCallout('right_forearm', 'M 52 272 L 52 430 L 99 430')}
-                {renderHudCallout('left_forearm', 'M 464 272 L 464 430 L 417 430')}
-                {renderHudCallout('glutes', 'M 412 618 L 368 618 L 288 502')}
-                {renderHudCallout('right_calf', 'M 108 786 L 175 795')}
-                {renderHudCallout('left_calf', 'M 408 786 L 341 795')}
+                {renderHudCallout('back', 'M 104 120 L 154 120 L 263 315')}
+                {renderHudCallout('right_forearm', 'M 52 272 L 52 430 L 114 430')}
+                {renderHudCallout('left_forearm', 'M 464 272 L 464 430 L 412 430')}
+                {renderHudCallout('glutes', 'M 412 618 L 368 618 L 263 506')}
+                {renderHudCallout('right_calf', 'M 108 786 L 174 835')}
+                {renderHudCallout('left_calf', 'M 408 786 L 352 835')}
               </>
             )}
           </G>
@@ -2258,15 +2354,11 @@ function WeightEditModal({
   const [fatStr, setFatStr] = useState<string>(
     currentBodyFat !== undefined ? String(currentBodyFat) : ''
   );
-  const [isSyncingScale, setIsSyncingScale] = useState(false);
-  const [scaleSyncStep, setScaleSyncStep] = useState<string>('');
-  const [scaleSynced, setScaleSynced] = useState<boolean>(false);
 
   useEffect(() => {
     if (visible) {
       setValStr(currentWeight !== undefined ? String(currentWeight) : '');
       setFatStr(currentBodyFat !== undefined ? String(currentBodyFat) : '');
-      setScaleSynced(false);
     }
   }, [visible, currentWeight, currentBodyFat]);
 
@@ -2280,33 +2372,6 @@ function WeightEditModal({
     const base = parseFloat(fatStr.replace(',', '.')) || 15.0;
     const updated = Math.max(3, Math.min(65, Math.round((base + delta) * 10) / 10));
     setFatStr(String(updated));
-  };
-
-  const handleSyncSmartScale = () => {
-    setIsSyncingScale(true);
-    setScaleSyncStep('Buscando báscula inteligente (Bluetooth)...');
-
-    setTimeout(() => {
-      setScaleSyncStep('Báscula conectada: Smart BodyScale Pro');
-    }, 600);
-
-    setTimeout(() => {
-      setScaleSyncStep('Extrayendo bioimpedancia y peso...');
-    }, 1200);
-
-    setTimeout(() => {
-      const simulatedWeight = 78.4;
-      const simulatedFat = 14.8;
-      setValStr(String(simulatedWeight));
-      setFatStr(String(simulatedFat));
-      setIsSyncingScale(false);
-      setScaleSyncStep('');
-      setScaleSynced(true);
-      Alert.alert(
-        'Báscula Sincronizada',
-        `Se extrajeron los datos con éxito desde la báscula:\n\n• Peso: ${simulatedWeight} kg\n• % Grasa Corporal: ${simulatedFat}%\n\nPuedes confirmarlos o editarlos manualmente si lo deseas.`
-      );
-    }, 1800);
   };
 
   const handleSave = () => {
@@ -2371,79 +2436,34 @@ function WeightEditModal({
                 </Pressable>
               </View>
 
-              {/* Botón para Sincronizar Báscula Inteligente */}
-              <Pressable
-                onPress={handleSyncSmartScale}
-                disabled={isSyncingScale}
-                style={({ pressed }) => [
-                  {
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 8,
-                    backgroundColor: getPaletteColorWithAlpha(palette.primary, 0.12),
-                    borderWidth: 1.5,
-                    borderColor: palette.primary,
-                    borderRadius: 14,
-                    paddingVertical: 11,
-                    paddingHorizontal: 12,
-                    marginBottom: 10,
-                  },
-                  pressed && { opacity: 0.8 },
-                  isSyncingScale && { opacity: 0.7 },
-                ]}
-              >
-                {isSyncingScale ? (
-                  <>
-                    <ActivityIndicator size="small" color={palette.primary} />
-                    <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '800' }}>
-                      {scaleSyncStep}
-                    </Text>
-                  </>
-                ) : (
-                  <>
-                    <Ionicons name="bluetooth" size={17} color={palette.primary} />
-                    <Text style={{ color: palette.primary, fontSize: 13, fontWeight: '800' }}>
-                      Sincronizar Báscula Inteligente
-                    </Text>
-                  </>
-                )}
-              </Pressable>
-
-              {scaleSynced && (
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                    backgroundColor: getPaletteColorWithAlpha(palette.primary, 0.14),
-                    borderRadius: 10,
-                    paddingVertical: 6,
-                    paddingHorizontal: 12,
-                    marginBottom: 10,
-                  }}
-                >
-                  <Ionicons name="checkmark-circle" size={14} color={palette.primary} />
-                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: palette.primary }}>
-                    Datos sincronizados desde Smart BodyScale Pro
-                  </Text>
-                </View>
-              )}
-
-              <Text
+              {/* Indicador de Registro Manual */}
+              <View
                 style={{
-                  fontSize: 11,
-                  color: palette.isDark ? '#94A3B8' : C.sub,
-                  textAlign: 'center',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  backgroundColor: getPaletteColorWithAlpha(palette.primary, 0.08),
+                  borderRadius: 12,
+                  paddingVertical: 9,
+                  paddingHorizontal: 12,
                   marginBottom: 14,
-                  lineHeight: 15,
+                  borderWidth: 1,
+                  borderColor: getPaletteColorWithAlpha(palette.primary, 0.2),
                 }}
               >
-                {scaleSynced
-                  ? 'Datos obtenidos automáticamente. Puedes ajustarlos manualmente si lo deseas:'
-                  : 'Sincroniza con tu báscula inteligente o ingresa peso y % de grasa manualmente:'}
-              </Text>
+                <Ionicons name="create-outline" size={17} color={palette.primary} />
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    color: palette.isDark ? '#E2E8F0' : C.text,
+                    fontWeight: '600',
+                    flex: 1,
+                    lineHeight: 16,
+                  }}
+                >
+                  Ingresa tu peso corporal y porcentaje de grasa manualmente para esta fecha:
+                </Text>
+              </View>
 
               {/* 1. Input Peso Corporal */}
               <View
@@ -2913,6 +2933,18 @@ function drawBitmapString(
   renderPass(0, 0, r, g, b, 1);
 }
 
+// Convierte color hexadecimal (#RRGGBB o #RGB) a tupla RGB
+export function hexToRgbTuple(hex: string): [number, number, number] {
+  if (!hex || typeof hex !== 'string') return [139, 92, 246];
+  let clean = hex.replace('#', '').trim();
+  if (clean.length === 3) {
+    clean = clean.split('').map((c) => c + c).join('');
+  }
+  const num = parseInt(clean, 16);
+  if (isNaN(num)) return [139, 92, 246];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
 // Estampa la fecha y las métricas con acabado cinematográfico integrado en el video (sin ángulo ni texto inicio/final)
 function burnVideoMetricsOntoRgbaFrame(
   data: Uint8Array,
@@ -2943,12 +2975,12 @@ function burnVideoMetricsOntoRgbaFrame(
     15,
     23,
     42,
-    0.64,
-    [240, 171, 252],
-    0.34
+    0.55,
+    [255, 255, 255],
+    0.14
   );
   // Punto luminoso junto a la fecha
-  drawRoundedRectRgba(data, width, height, 20 * k, 21 * k, 6 * k, 8 * k, 3 * k, 232, 121, 249, 1);
+  drawRoundedRectRgba(data, width, height, 20 * k, 21 * k, 6 * k, 8 * k, 3 * k, 255, 255, 255, 0.95);
   drawBitmapString(data, width, height, dateText, 31 * k, 18 * k, 2 * k, 255, 255, 255, true);
 
   // 2. Degradado inferior cinematográfico + tarjetas de métricas en grid 2 columnas integradas al video
@@ -2982,7 +3014,7 @@ function burnVideoMetricsOntoRgbaFrame(
 
       if (cy < 45 * k || cy + cardH > height) continue;
 
-      // Tarjeta glassmorphic traslúcida
+      // Tarjeta glassmorphic traslúcida delicada y profesional
       drawRoundedRectRgba(
         data,
         width,
@@ -2992,23 +3024,23 @@ function burnVideoMetricsOntoRgbaFrame(
         thisCardW,
         cardH,
         7 * k,
-        22,
-        32,
-        54,
-        0.64,
+        15,
+        23,
+        42,
+        0.52,
         [255, 255, 255],
-        0.18
+        0.12
       );
 
-      // Barra vertical neón de acento a la izquierda de cada métrica
+      // Barra vertical neón fina de acento a la izquierda de cada métrica
       drawRoundedRectRgba(
         data,
         width,
         height,
         cx + 5 * k,
-        cy + 6 * k,
-        3 * k,
-        cardH - 12 * k,
+        cy + 7 * k,
+        2 * k,
+        cardH - 14 * k,
         k,
         m.rgb[0],
         m.rgb[1],
@@ -3016,33 +3048,33 @@ function burnVideoMetricsOntoRgbaFrame(
         1
       );
 
-      // Nombre de la métrica arriba
+      // Nombre de la métrica arriba en gris neutro slate
       drawBitmapString(
         data,
         width,
         height,
-        m.label.slice(0, 18),
-        cx + 13 * k,
+        m.label.slice(0, 18).toUpperCase(),
+        cx + 11 * k,
         cy + 5 * k,
         1 * k,
-        226,
-        232,
-        240,
+        148,
+        163,
+        184,
         true
       );
 
-      // Valor de la métrica abajo en grande y brillante
+      // Valor de la métrica abajo en blanco nítido profesional
       drawBitmapString(
         data,
         width,
         height,
         m.valueText.slice(0, 13),
-        cx + 13 * k,
+        cx + 11 * k,
         cy + 15 * k,
         2 * k,
-        m.rgb[0],
-        m.rgb[1],
-        m.rgb[2],
+        255,
+        255,
+        255,
         true
       );
     }
@@ -3740,6 +3772,7 @@ function ProgressPhotosSection({
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
   const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const { alertConfig, showAlert, hideAlert } = useCustomAlert();
 
   const [activeAngleModal, setActiveAngleModal] = useState<'front' | 'side' | 'back' | null>(null);
 
@@ -3762,7 +3795,13 @@ function ProgressPhotosSection({
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
 
   // Catálogo completo de métricas configurables (Peso/Nutrición, Fuerza/Ejercicios y Medidas Corporales)
+  // Utiliza estrictamente la paleta elegida para mantener una estética armónica, delicada y profesional
   const availableMetricOptions = React.useMemo<GifMetricConfigOption[]>(() => {
+    const primaryHex = palette.primary || '#8B5CF6';
+    const secondaryHex = palette.secondary || '#EC4899';
+    const primaryRgb = hexToRgbTuple(primaryHex);
+    const secondaryRgb = hexToRgbTuple(secondaryHex);
+
     const baseOptions: GifMetricConfigOption[] = [
       {
         key: 'weight',
@@ -3770,8 +3809,8 @@ function ProgressPhotosSection({
         shortLabel: 'Peso',
         category: 'general',
         icon: 'scale-outline',
-        colorHex: '#34D399',
-        rgb: [52, 211, 153],
+        colorHex: primaryHex,
+        rgb: primaryRgb,
       },
       {
         key: 'body_fat',
@@ -3779,8 +3818,8 @@ function ProgressPhotosSection({
         shortLabel: '% Grasa',
         category: 'general',
         icon: 'water-outline',
-        colorHex: '#38BDF8',
-        rgb: [56, 189, 248],
+        colorHex: secondaryHex,
+        rgb: secondaryRgb,
       },
       {
         key: 'calories',
@@ -3788,8 +3827,8 @@ function ProgressPhotosSection({
         shortLabel: 'Calorías',
         category: 'general',
         icon: 'flame-outline',
-        colorHex: '#FBBF24',
-        rgb: [251, 191, 36],
+        colorHex: primaryHex,
+        rgb: primaryRgb,
       },
       {
         key: 'protein',
@@ -3797,8 +3836,8 @@ function ProgressPhotosSection({
         shortLabel: 'Proteína',
         category: 'general',
         icon: 'nutrition-outline',
-        colorHex: '#60A5FA',
-        rgb: [96, 165, 250],
+        colorHex: secondaryHex,
+        rgb: secondaryRgb,
       },
       {
         key: 'carbs',
@@ -3806,8 +3845,8 @@ function ProgressPhotosSection({
         shortLabel: 'Carbos',
         category: 'general',
         icon: 'leaf-outline',
-        colorHex: '#F472B6',
-        rgb: [244, 114, 182],
+        colorHex: primaryHex,
+        rgb: primaryRgb,
       },
       {
         key: 'fat',
@@ -3815,8 +3854,8 @@ function ProgressPhotosSection({
         shortLabel: 'Grasas',
         category: 'general',
         icon: 'water-outline',
-        colorHex: '#FB923C',
-        rgb: [251, 146, 60],
+        colorHex: secondaryHex,
+        rgb: secondaryRgb,
       },
     ];
 
@@ -3838,8 +3877,8 @@ function ProgressPhotosSection({
         shortLabel: exerciseShortMap[ex.id] || ex.name.slice(0, 14),
         category: 'strength' as const,
         icon: 'barbell-outline',
-        colorHex: '#F472B6',
-        rgb: [244, 114, 182] as [number, number, number],
+        colorHex: secondaryHex,
+        rgb: secondaryRgb,
       })),
       {
         key: 'workout_vol',
@@ -3847,8 +3886,8 @@ function ProgressPhotosSection({
         shortLabel: 'Vol. Entreno',
         category: 'strength',
         icon: 'trending-up-outline',
-        colorHex: '#C084FC',
-        rgb: [192, 132, 252],
+        colorHex: primaryHex,
+        rgb: primaryRgb,
       },
     ];
 
@@ -3860,13 +3899,13 @@ function ProgressPhotosSection({
         shortLabel: info.shortLabel,
         category: 'body' as const,
         icon: info.icon,
-        colorHex: '#A78BFA',
-        rgb: [167, 139, 250] as [number, number, number],
+        colorHex: primaryHex,
+        rgb: primaryRgb,
       };
     });
 
     return [...baseOptions, ...strengthOptions, ...bodyOptions];
-  }, [exercises]);
+  }, [exercises, palette.primary, palette.secondary]);
 
   const toggleMetricKey = (k: string) => {
     setSelectedMetricKeys((prev) =>
@@ -4145,9 +4184,10 @@ function ProgressPhotosSection({
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert(
-          'Permiso de cámara requerido',
-          'Por favor autoriza el acceso a la cámara en los ajustes de tu dispositivo para tomar tu foto de progreso.'
+        showAlert(
+          'Permiso de cámara 📸',
+          'Por favor autoriza el acceso a la cámara en los ajustes de tu dispositivo para tomar tu foto de progreso.',
+          'warning'
         );
         return;
       }
@@ -4169,7 +4209,7 @@ function ProgressPhotosSection({
         }
       }
     } catch {
-      Alert.alert('Error', 'No se pudo abrir la cámara en este dispositivo.');
+      showAlert('Error ⚠️', 'No se pudo abrir la cámara en este dispositivo.', 'error');
     }
   };
 
@@ -4178,9 +4218,10 @@ function ProgressPhotosSection({
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert(
-          'Permiso de galería requerido',
-          'Por favor autoriza el acceso a tus fotos para elegir una imagen de tu galería.'
+        showAlert(
+          'Permiso de galería 🖼️',
+          'Por favor autoriza el acceso a tus fotos para elegir una imagen de tu galería.',
+          'warning'
         );
         return;
       }
@@ -4201,7 +4242,7 @@ function ProgressPhotosSection({
         }
       }
     } catch {
-      Alert.alert('Error', 'No se pudo abrir la galería de fotos.');
+      showAlert('Error ⚠️', 'No se pudo abrir la galería de fotos.', 'error');
     }
   };
 
@@ -4219,9 +4260,10 @@ function ProgressPhotosSection({
 
   const toggleGifPlayback = () => {
     if (projectedFrames.length <= 1) {
-      Alert.alert(
-        'Añade más fotos',
-        'Registra al menos 2 fotos en este filtro para reproducir la animación de avance tipo GIF.'
+      showAlert(
+        'Añade más fotos 📸',
+        'Registra al menos 2 fotos en este filtro para reproducir la animación de avance tipo GIF.',
+        'info'
       );
       return;
     }
@@ -4231,7 +4273,7 @@ function ProgressPhotosSection({
   // Genera un archivo de video .mp4 (H.264 / AVC1) con las métricas integradas y 2s de delay al inicio y al final
   const generateProgressVideoFile = async (): Promise<{ uri: string; bytes: Uint8Array } | null> => {
     if (projectedFrames.length === 0) {
-      Alert.alert('Sin fotos', 'Primero añade fotos de progreso para poder exportar tu video.');
+      showAlert('Sin fotos 📸', 'Primero añade fotos de progreso para poder exportar tu video.', 'warning');
       return null;
     }
 
@@ -4313,27 +4355,29 @@ function ProgressPhotosSection({
         a.click();
         URL.revokeObjectURL(url);
         setShareModalOpen(false);
-        Alert.alert('¡Video Descargado!', 'El video MP4 con tus métricas se descargó en tu dispositivo.');
+        showAlert('¡Video Descargado! 🎬', 'El video MP4 con tus métricas se descargó en tu dispositivo.', 'success');
         return;
       }
 
       const perm = await requestMediaLibrarySavePerm();
       if (!perm.granted) {
-        Alert.alert(
-          'Permiso requerido',
-          'Autoriza el acceso a tu galería para poder guardar el video en tu dispositivo.'
+        showAlert(
+          'Permiso requerido 📸',
+          'Autoriza el acceso a tu galería para poder guardar el video en tu dispositivo.',
+          'warning'
         );
         return;
       }
 
       await Asset.create(generated.uri);
       setShareModalOpen(false);
-      Alert.alert(
-        '¡Video Guardado en tu Dispositivo!',
-        `Se guardó tu video MP4 con las métricas integradas (${projectedFrames.length} fotos, pausa inicial/final de ${edgeDelaySeconds}s y velocidad ${GIF_SPEEDS[gifSpeedIdx]?.label}).`
+      showAlert(
+        '¡Video Guardado! 🎬',
+        `Se guardó tu video MP4 con las métricas integradas (${projectedFrames.length} fotos, pausa de ${edgeDelaySeconds}s y velocidad ${GIF_SPEEDS[gifSpeedIdx]?.label}).`,
+        'success'
       );
     } catch {
-      Alert.alert('Error al guardar', 'No se pudo guardar el video en el dispositivo.');
+      showAlert('Error al guardar ⚠️', 'No se pudo guardar el video en el dispositivo.', 'error');
     } finally {
       setExportingAction(null);
     }
@@ -4349,16 +4393,17 @@ function ProgressPhotosSection({
       if (!generated) return;
 
       if (Platform.OS === 'web') {
-        Alert.alert(
-          'Modo Web',
-          'En navegador web usa el botón "Guardar Video" para descargarlo y adjuntarlo en WhatsApp Web.'
+        showAlert(
+          'Modo Web 🌐',
+          'En navegador web usa el botón "Guardar Video" para descargarlo y adjuntarlo en WhatsApp Web.',
+          'info'
         );
         return;
       }
 
       const available = await Sharing.isAvailableAsync();
       if (!available) {
-        Alert.alert('No disponible', 'La función de compartir no está disponible en este dispositivo.');
+        showAlert('No disponible ⚠️', 'La función de compartir no está disponible en este dispositivo.', 'warning');
         return;
       }
 
@@ -4369,7 +4414,7 @@ function ProgressPhotosSection({
         UTI: 'public.mpeg-4',
       });
     } catch {
-      Alert.alert('Error al compartir', 'No se pudo abrir el menú para enviar el video por WhatsApp.');
+      showAlert('Error al compartir ⚠️', 'No se pudo abrir el menú para enviar el video por WhatsApp.', 'error');
     } finally {
       setExportingAction(null);
     }
@@ -4539,12 +4584,14 @@ function ProgressPhotosSection({
           />
         </Pressable>
 
-        {/* Degradado superior suave integrado al video */}
-        <LinearGradient
-          colors={['rgba(7, 11, 20, 0.56)', 'transparent']}
-          style={measureStyles.videoTopVignette}
-          pointerEvents="none"
-        />
+        {/* Degradado superior suave integrado al video (solo en modo tarjeta) */}
+        {!inFullscreenMode && (
+          <LinearGradient
+            colors={['rgba(7, 11, 20, 0.56)', 'transparent']}
+            style={measureStyles.videoTopVignette}
+            pointerEvents="none"
+          />
+        )}
 
         {/* Cápsula Superior Izquierda: Únicamente la Fecha (sin ángulo y sin texto inicio/final) */}
         <View
@@ -4608,7 +4655,7 @@ function ProgressPhotosSection({
                         {m.label.toUpperCase()}
                       </Text>
                       <Text
-                        style={[measureStyles.gifMetricHudValue, { color: m.colorHex }]}
+                        style={measureStyles.gifMetricHudValue}
                         numberOfLines={1}
                       >
                         {m.valueText}
@@ -5159,7 +5206,7 @@ function ProgressPhotosSection({
       {/* MODAL DE PANTALLA COMPLETA DEL PROYECTOR GIF (CON OPCIONES ADAPTADAS Y STICKY OCULTO) */}
       <Modal
         visible={isFullscreen}
-        transparent={false}
+        transparent={true}
         animationType="fade"
         statusBarTranslucent
         onRequestClose={() => {
@@ -5186,7 +5233,7 @@ function ProgressPhotosSection({
                     <Ionicons
                       name={opt.icon}
                       size={13}
-                      color={active ? '#FFFFFF' : '#CBD5E1'}
+                      color={active ? '#FFFFFF' : '#64748B'}
                     />
                     <Text
                       style={[
@@ -5212,7 +5259,7 @@ function ProgressPhotosSection({
               ]}
               hitSlop={8}
             >
-              <Ionicons name="contract-outline" size={19} color="#FFFFFF" />
+              <Ionicons name="close" size={24} color="#0F172A" />
             </Pressable>
           </View>
 
@@ -5571,6 +5618,18 @@ function ProgressPhotosSection({
           </Pressable>
         </Pressable>
       </Modal>
+
+      {/* Modal de Alerta Estilizado CustomAlertModal */}
+      <CustomAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        icon={alertConfig.icon}
+        buttons={alertConfig.buttons}
+        onClose={hideAlert}
+        palette={palette}
+      />
     </View>
   );
 }
@@ -6446,18 +6505,23 @@ const measureStyles = StyleSheet.create({
   },
   stepperRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 6,
+    flexWrap: 'nowrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 4,
     marginTop: 10,
+    width: '100%',
   },
   stepperBtn: {
+    flex: 1,
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
+    paddingHorizontal: 2,
+    paddingVertical: 7,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: C.borderLight,
+    alignItems: 'center',
+    justifyContent: 'center',
     shadowColor: C.pastelPurple,
     shadowOpacity: 0.05,
     shadowRadius: 3,
@@ -6465,7 +6529,7 @@ const measureStyles = StyleSheet.create({
   },
   stepperBtnText: {
     color: C.pastelPurple,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
   },
   modalActionsRow: {
@@ -6487,7 +6551,8 @@ const measureStyles = StyleSheet.create({
   // Modal Selector de Modelo
   selectModelCard: {
     width: '90%',
-    maxWidth: 350,
+    maxWidth: 360,
+    maxHeight: '88%',
     alignSelf: 'center',
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
@@ -6514,6 +6579,8 @@ const measureStyles = StyleSheet.create({
     lineHeight: 17,
   },
   modelOptionBtn: {
+    position: 'relative',
+    overflow: 'visible',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -6538,6 +6605,23 @@ const measureStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  modelOptionPreviewWrap: {
+    width: 48,
+    height: 72,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#0F172A',
+    borderWidth: 1.2,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+    position: 'relative',
+  },
+  modelOptionPreviewImage: {
+    width: 48,
+    height: 96,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+  },
   modelOptionTitle: {
     color: C.text,
     fontSize: 13,
@@ -6550,15 +6634,27 @@ const measureStyles = StyleSheet.create({
     marginTop: 2,
   },
   activeModelTag: {
+    position: 'absolute',
+    top: -8,
+    right: 12,
     backgroundColor: C.pastelPurple,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 4,
+    elevation: 5,
+    zIndex: 10,
   },
   activeModelTagText: {
     color: '#FFFFFF',
-    fontSize: 8.5,
+    fontSize: 9,
     fontWeight: '900',
+    letterSpacing: 0.6,
   },
 
   // Fotos de Progreso: 3 botones uno al lado del otro + Proyector Tipo GIF
@@ -6853,8 +6949,8 @@ const measureStyles = StyleSheet.create({
     flex: 1,
     height: undefined,
     borderRadius: 18,
-    backgroundColor: '#090D16',
-    borderColor: 'rgba(192, 132, 252, 0.6)',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E2E8F0',
   },
   gifMetricsHudGrid: {
     flexDirection: 'row',
@@ -6868,39 +6964,37 @@ const measureStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(22, 32, 54, 0.62)',
+    backgroundColor: 'rgba(15, 23, 42, 0.52)',
     paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 10,
+    paddingVertical: 5.5,
+    borderRadius: 9,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
   },
   gifMetricAccentBar: {
-    width: 3.5,
-    height: 22,
-    borderRadius: 2,
+    width: 2.5,
+    height: 18,
+    borderRadius: 1.5,
   },
   gifMetricHudDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
   },
   gifMetricHudLabel: {
-    color: '#CBD5E1',
-    fontSize: 8.5,
-    fontWeight: '800',
+    color: '#94A3B8',
+    fontSize: 8,
+    fontWeight: '700',
     letterSpacing: 0.6,
-    textShadowColor: 'rgba(0, 0, 0, 0.65)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 2,
   },
   gifMetricHudValue: {
-    fontSize: 13,
-    fontWeight: '900',
-    marginTop: 1,
-    textShadowColor: 'rgba(0, 0, 0, 0.75)',
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginTop: 0.5,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
     textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+    textShadowRadius: 2,
   },
   tapFullscreenHintText: {
     color: 'rgba(196, 181, 253, 0.9)',
@@ -6979,7 +7073,7 @@ const measureStyles = StyleSheet.create({
   },
   fullscreenRootContainer: {
     flex: 1,
-    backgroundColor: '#0B1120',
+    backgroundColor: '#FFFFFF',
     paddingTop: Platform.OS === 'ios' ? 50 : 38,
     paddingBottom: Platform.OS === 'ios' ? 28 : 16,
     paddingHorizontal: 14,
@@ -6994,9 +7088,9 @@ const measureStyles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -7007,13 +7101,13 @@ const measureStyles = StyleSheet.create({
     marginBottom: 10,
   },
   fullscreenTopTag: {
-    color: '#F0ABFC',
+    color: '#8B5CF6',
     fontSize: 9,
     fontWeight: '900',
     letterSpacing: 1,
   },
   fullscreenTopTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 18,
     fontWeight: '900',
   },
@@ -7021,7 +7115,7 @@ const measureStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(236, 72, 153, 0.22)',
+    backgroundColor: 'rgba(236, 72, 153, 0.12)',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 12,
@@ -7029,7 +7123,7 @@ const measureStyles = StyleSheet.create({
     borderColor: '#EC4899',
   },
   fullscreenClosePillText: {
-    color: '#FFFFFF',
+    color: '#EC4899',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -7040,12 +7134,12 @@ const measureStyles = StyleSheet.create({
   fullscreenAngleFilterRow: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: '#F1F5F9',
     borderRadius: 12,
     padding: 3,
     gap: 4,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderColor: '#E2E8F0',
   },
   fullscreenAnglePill: {
     flex: 1,
@@ -7060,7 +7154,7 @@ const measureStyles = StyleSheet.create({
     backgroundColor: '#8B5CF6',
   },
   fullscreenAnglePillText: {
-    color: '#CBD5E1',
+    color: '#64748B',
     fontSize: 11.5,
     fontWeight: '700',
   },
@@ -7076,15 +7170,15 @@ const measureStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: 'rgba(30, 41, 59, 0.95)',
+    backgroundColor: '#F8FAFC',
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(240, 171, 252, 0.45)',
+    borderColor: '#E2E8F0',
   },
   fullscreenMetricBtnText: {
-    color: '#F0ABFC',
+    color: '#8B5CF6',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -7092,15 +7186,15 @@ const measureStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(30, 41, 59, 0.95)',
+    backgroundColor: '#F8FAFC',
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(196, 181, 253, 0.45)',
+    borderColor: '#E2E8F0',
   },
   fullscreenSpeedBtnText: {
-    color: '#E9D5FF',
+    color: '#6366F1',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -7117,16 +7211,16 @@ const measureStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    backgroundColor: 'rgba(30, 41, 59, 0.95)',
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.35)',
+    borderColor: '#E2E8F0',
     minWidth: 92,
   },
   fullscreenStepBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -7136,15 +7230,15 @@ const measureStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: 'rgba(30, 41, 59, 0.95)',
+    backgroundColor: '#F8FAFC',
     paddingVertical: 10,
     paddingHorizontal: 10,
     borderRadius: 14,
     borderWidth: 1.3,
-    borderColor: 'rgba(167, 139, 250, 0.55)',
+    borderColor: '#E2E8F0',
   },
   fullscreenExportSaveText: {
-    color: '#E9D5FF',
+    color: '#6366F1',
     fontSize: 12,
     fontWeight: '800',
   },

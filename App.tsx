@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Pressable, StyleSheet, Animated, Easing, Dimensions, LayoutChangeEvent, PanResponder } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Animated, Easing, Dimensions, LayoutChangeEvent, PanResponder, Vibration } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView } from 'expo-blur';
 import { C, GRADIENTS, applyGlobalTheme, getPaletteColorWithAlpha } from './src/theme';
 import FoodScreen from './src/FoodScreen';
 import TrainScreen from './src/TrainScreen';
@@ -117,29 +118,47 @@ function TabScreenTransition({
 }) {
   const animSlide = useRef(new Animated.Value(0)).current;
   const animOpacity = useRef(new Animated.Value(1)).current;
+  const animScale = useRef(new Animated.Value(1)).current;
+  const animDriftY = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (direction === 'none') {
       animSlide.setValue(0);
       animOpacity.setValue(1);
+      animScale.setValue(1);
+      animDriftY.setValue(0);
       return;
     }
 
-    const startX = direction === 'forward' ? SCREEN_WIDTH * 0.32 : -SCREEN_WIDTH * 0.32;
+    const startX = direction === 'forward' ? SCREEN_WIDTH * 0.36 : -SCREEN_WIDTH * 0.36;
     animSlide.setValue(startX);
-    animOpacity.setValue(0.25);
+    animOpacity.setValue(0.15);
+    animScale.setValue(0.94);
+    animDriftY.setValue(7);
 
     Animated.parallel([
       Animated.timing(animSlide, {
         toValue: 0,
-        duration: 260,
-        easing: Easing.bezier(0.16, 1, 0.3, 1),
+        duration: 280,
+        easing: Easing.bezier(0.2, 0.9, 0.25, 1),
         useNativeDriver: true,
       }),
       Animated.timing(animOpacity, {
         toValue: 1,
-        duration: 260,
-        easing: Easing.bezier(0.16, 1, 0.3, 1),
+        duration: 240,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.spring(animScale, {
+        toValue: 1,
+        friction: 8,
+        tension: 65,
+        useNativeDriver: true,
+      }),
+      Animated.timing(animDriftY, {
+        toValue: 0,
+        duration: 280,
+        easing: Easing.bezier(0.2, 0.9, 0.25, 1),
         useNativeDriver: true,
       }),
     ]).start();
@@ -150,7 +169,11 @@ function TabScreenTransition({
       style={{
         flex: 1,
         opacity: animOpacity,
-        transform: [{ translateX: animSlide }],
+        transform: [
+          { translateX: animSlide },
+          { translateY: animDriftY },
+          { scale: animScale },
+        ],
       }}
     >
       {children}
@@ -334,6 +357,52 @@ export default function App() {
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
+  // Animaciones de iluminación Blur en los topes laterales izquierdo y derecho
+  const leftEdgeGlowAnim = useRef(new Animated.Value(0)).current;
+  const rightEdgeGlowAnim = useRef(new Animated.Value(0)).current;
+
+  const triggerLeftLimit = () => {
+    try {
+      Vibration.vibrate(35);
+    } catch {}
+    leftEdgeGlowAnim.setValue(0);
+    Animated.sequence([
+      Animated.timing(leftEdgeGlowAnim, {
+        toValue: 1,
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(leftEdgeGlowAnim, {
+        toValue: 0,
+        duration: 380,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  };
+
+  const triggerRightLimit = () => {
+    try {
+      Vibration.vibrate(35);
+    } catch {}
+    rightEdgeGlowAnim.setValue(0);
+    Animated.sequence([
+      Animated.timing(rightEdgeGlowAnim, {
+        toValue: 1,
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(rightEdgeGlowAnim, {
+        toValue: 0,
+        duration: 380,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  };
+
   const setTabWithDirection = (newTab: string) => {
     if (newTab === tabRef.current) return;
     const curIdx = TAB_INDEX_MAP[tabRef.current] ?? 2;
@@ -342,37 +411,68 @@ export default function App() {
     setTab(newTab);
   };
 
-  // Gestor de deslizamiento táctil horizontal entre secciones
+  // Gestor de deslizamiento táctil horizontal entre secciones (solo activo si NO hay ningún modal abierto)
+  const isSwipingTabRef = useRef(false);
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onStartShouldSetPanResponderCapture: () => false,
       onMoveShouldSetPanResponder: (_, gestureState) => {
+        // Solo activado si el usuario está directamente en una de las 5 secciones base
+        // Si está en un modal, popup o subsección (amigos, metas, etc.) o recién cerrado, DESACTIVADO
+        const store = useStore.getState();
+        if (store.isModalOpen || (Date.now() - (store.lastModalClosedAt || 0) < 600)) {
+          isSwipingTabRef.current = false;
+          return false;
+        }
         const { dx, dy } = gestureState;
         // Solo capturar si el desplazamiento horizontal predomina fuertemente sobre el vertical
-        return Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 2.2;
+        const isHorizontal = Math.abs(dx) > 20 && Math.abs(dx) > Math.abs(dy) * 2.2;
+        isSwipingTabRef.current = isHorizontal;
+        return isHorizontal;
       },
-      onMoveShouldSetPanResponderCapture: (_, gestureState) => {
-        const { dx, dy } = gestureState;
-        return Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy) * 2.8;
+      onMoveShouldSetPanResponderCapture: () => false,
+      onPanResponderGrant: () => {
+        const store = useStore.getState();
+        if (store.isModalOpen || (Date.now() - (store.lastModalClosedAt || 0) < 600)) {
+          isSwipingTabRef.current = false;
+        }
       },
       onPanResponderRelease: (_, gestureState) => {
+        if (!isSwipingTabRef.current) return;
+        isSwipingTabRef.current = false;
+
+        const store = useStore.getState();
+        if (store.isModalOpen || (Date.now() - (store.lastModalClosedAt || 0) < 600)) return;
+
         const { dx, vx } = gestureState;
         const isQuickSwipe = Math.abs(vx) > 0.3;
         const isFarSwipe = Math.abs(dx) > 40;
 
         if ((isQuickSwipe || isFarSwipe) && Math.abs(dx) > 20) {
           const curIdx = TAB_INDEX_MAP[tabRef.current] ?? 2;
-          if (dx < 0 && curIdx < TABS_ORDER.length - 1) {
-            // Deslizar a la izquierda -> siguiente sección (ej. Home -> Entreno)
-            setTabWithDirection(TABS_ORDER[curIdx + 1]);
-          } else if (dx > 0 && curIdx > 0) {
-            // Deslizar a la derecha -> sección anterior (ej. Home -> Comida)
-            setTabWithDirection(TABS_ORDER[curIdx - 1]);
+          if (dx < 0) {
+            // Deslizar a la izquierda
+            if (curIdx < TABS_ORDER.length - 1) {
+              setTabWithDirection(TABS_ORDER[curIdx + 1]);
+            } else {
+              // Tope derecho alcanzado: iluminar borde derecho con blur y vibrar
+              triggerRightLimit();
+            }
+          } else if (dx > 0) {
+            // Deslizar a la derecha
+            if (curIdx > 0) {
+              setTabWithDirection(TABS_ORDER[curIdx - 1]);
+            } else {
+              // Tope izquierdo alcanzado: iluminar borde izquierdo con blur y vibrar
+              triggerLeftLimit();
+            }
           }
         }
       },
-      onPanResponderTerminate: () => {},
+      onPanResponderTerminate: () => {
+        isSwipingTabRef.current = false;
+      },
     })
   ).current;
 
@@ -647,9 +747,57 @@ export default function App() {
               {/* Pantalla Activa con Transición Suave entre Módulos */}
               <View
                 key={`${activePaletteId}-${typography?.titles}-${typography?.subtitles}-${typography?.body}-${typography?.data}`}
-                style={[styles.mainContent, { backgroundColor: palette.bg }]}
+                style={[styles.mainContent, { backgroundColor: palette.bg, position: 'relative', overflow: 'hidden' }]}
                 {...panResponder.panHandlers}
               >
+                {/* Iluminación Blur de Tope Izquierdo (Delgado, difuminado y translúcido) */}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.edgeGlowOverlay,
+                    {
+                      left: 0,
+                      opacity: leftEdgeGlowAnim,
+                    },
+                  ]}
+                >
+                  <BlurView intensity={15} tint={palette.isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                  <LinearGradient
+                    colors={[
+                      getPaletteColorWithAlpha(palette.primary, 0.45),
+                      getPaletteColorWithAlpha(palette.secondary || palette.primary, 0.15),
+                      'transparent',
+                    ]}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
+
+                {/* Iluminación Blur de Tope Derecho (Delgado, difuminado y translúcido) */}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.edgeGlowOverlay,
+                    {
+                      right: 0,
+                      opacity: rightEdgeGlowAnim,
+                    },
+                  ]}
+                >
+                  <BlurView intensity={15} tint={palette.isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                  <LinearGradient
+                    colors={[
+                      'transparent',
+                      getPaletteColorWithAlpha(palette.secondary || palette.primary, 0.15),
+                      getPaletteColorWithAlpha(palette.primary, 0.45),
+                    ]}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
+
                 <TabScreenTransition tabKey={tab} direction={slideDirection}>
                   {tab === 'home' ? (
                     <HomeScreen onNavigate={(newTab) => setTabWithDirection(newTab)} />
@@ -832,6 +980,13 @@ const styles = StyleSheet.create({
   },
   mainContent: {
     flex: 1,
+  },
+  edgeGlowOverlay: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 14,
+    zIndex: 9999,
   },
 
   // Contenedor principal del TabBar

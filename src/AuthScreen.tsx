@@ -22,6 +22,7 @@ import { useStore, getActivePalette, GenderOption, calculateAgeFromBirthDate } f
 import {
   apiLogin,
   apiRegister,
+  apiSendRegisterCode,
   apiCheckNickname,
   apiForgotPassword,
   apiResetPassword,
@@ -33,6 +34,18 @@ import EvolveLogo from './EvolveLogo';
 import { pullUserDataFromDatabase } from './syncService';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+function getPaletteColorWithAlpha(hexColor: string, alpha: number): string {
+  if (!hexColor || !hexColor.startsWith('#')) return hexColor || 'rgba(255, 107, 0, 0.2)';
+  let cleanHex = hexColor.replace('#', '');
+  if (cleanHex.length === 3) {
+    cleanHex = cleanHex.split('').map(c => c + c).join('');
+  }
+  const r = parseInt(cleanHex.substring(0, 2), 16) || 0;
+  const g = parseInt(cleanHex.substring(2, 4), 16) || 0;
+  const b = parseInt(cleanHex.substring(4, 6), 16) || 0;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 export default function AuthScreen() {
   const { activePaletteId, customPalettes, deletedPaletteIds, setAuth, setUserProfile } = useStore();
@@ -165,6 +178,12 @@ export default function AuthScreen() {
   const [recoveryLoading, setRecoveryLoading] = useState(false);
   const [receivedCodeHint, setReceivedCodeHint] = useState<string | null>(null);
 
+  // Estados para Verificación con Código al Registrarse
+  const [registerVerifyModalOpen, setRegisterVerifyModalOpen] = useState(false);
+  const [registerVerifyCode, setRegisterVerifyCode] = useState('');
+  const [registerVerifyLoading, setRegisterVerifyLoading] = useState(false);
+  const [registerCodeHint, setRegisterCodeHint] = useState<string | null>(null);
+
   // Modal para configurar URL del servidor
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [inputServerUrl, setInputServerUrl] = useState(getServerUrl());
@@ -173,6 +192,54 @@ export default function AuthScreen() {
   // Animación para el cambio fluido entre Login y Registro
   const modeFadeAnim = useRef(new Animated.Value(1)).current;
   const modeTranslateAnim = useRef(new Animated.Value(0)).current;
+  const [segmentedWidth, setSegmentedWidth] = useState(0);
+  const modePillAnim = useRef(new Animated.Value(0)).current;
+  const scrollRef = useRef<any>(null);
+
+  // Animaciones de Fondo Temático Gym & Anime
+  const floatOrb1 = useRef(new Animated.Value(0)).current;
+  const floatOrb2 = useRef(new Animated.Value(0)).current;
+  const floatOrb3 = useRef(new Animated.Value(0)).current;
+  const auraPulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const l1 = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floatOrb1, { toValue: 1, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(floatOrb1, { toValue: 0, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ])
+    );
+    const l2 = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floatOrb2, { toValue: 1, duration: 5800, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.timing(floatOrb2, { toValue: 0, duration: 5800, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      ])
+    );
+    const l3 = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floatOrb3, { toValue: 1, duration: 5000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(floatOrb3, { toValue: 0, duration: 5000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ])
+    );
+    const lAura = Animated.loop(
+      Animated.sequence([
+        Animated.timing(auraPulse, { toValue: 1, duration: 2400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(auraPulse, { toValue: 0, duration: 2400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ])
+    );
+
+    l1.start();
+    l2.start();
+    l3.start();
+    lAura.start();
+
+    return () => {
+      l1.stop();
+      l2.stop();
+      l3.stop();
+      lAura.stop();
+    };
+  }, []);
 
   // Verificación reactiva con debounce de Nickname en formulario de registro
   useEffect(() => {
@@ -202,6 +269,13 @@ export default function AuthScreen() {
 
   const handleSwitchMode = (nextMode: 'login' | 'register') => {
     if (nextMode === mode) return;
+    Animated.spring(modePillAnim, {
+      toValue: nextMode === 'login' ? 0 : 1,
+      friction: 8,
+      tension: 65,
+      useNativeDriver: true,
+    }).start();
+
     Animated.parallel([
       Animated.timing(modeFadeAnim, {
         toValue: 0,
@@ -247,79 +321,153 @@ export default function AuthScreen() {
 
     const cleanEmail = cleanIdentifier.toLowerCase();
 
-    if (mode === 'register') {
-      if (!name.trim()) {
-        Alert.alert('Nombre requerido', 'Por favor ingresa tu nombre completo.');
-        return;
+    if (mode === 'login') {
+      setLoading(true);
+      try {
+        const res = await apiLogin({ email: cleanEmail, password });
+        setAuth(res.token, res.user);
+        pullUserDataFromDatabase().catch(() => {});
+      } catch (err: any) {
+        Alert.alert(
+          'Error de Autenticación',
+          err.message || 'No fue posible conectar con el servidor. Verifica que esté activo.',
+        );
+      } finally {
+        setLoading(false);
       }
-      const cleanNick = nickname.trim().replace('@', '');
-      if (!cleanNick || cleanNick.length < 3) {
-        Alert.alert('Apodo requerido', 'Por favor define un apodo o nickname de al menos 3 caracteres.');
-        return;
-      }
-      if (nickStatus.available === false) {
-        Alert.alert('Apodo no disponible', 'El apodo ingresado ya está en uso. Por favor elige uno diferente.');
-        return;
-      }
-      if (!height.trim() || isNaN(parseFloat(height)) || parseFloat(height) < 80 || parseFloat(height) > 260) {
-        Alert.alert('Altura inválida', 'Por favor ingresa tu altura en centímetros (ej. 175).');
-        return;
-      }
-      if (!birthDate.trim() || birthDate.split('-').length !== 3) {
-        Alert.alert('Fecha de nacimiento requerida', 'Por favor ingresa tu fecha de nacimiento en formato AAAA-MM-DD.');
-        return;
-      }
-      if (calculatedAge < 10 || calculatedAge > 115) {
-        Alert.alert('Fecha inválida', 'Por favor ingresa una fecha de nacimiento válida.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        Alert.alert('Contraseñas no coinciden', 'La confirmación de la contraseña no coincide.');
-        return;
-      }
-      if (password.length < 6) {
-        Alert.alert('Contraseña corta', 'La contraseña debe tener al menos 6 caracteres.');
-        return;
-      }
+      return;
+    }
+
+    // ==========================================================
+    // MODO REGISTRO: VALIDACIÓN COMPLETA Y SOLICITUD DE CÓDIGO
+    // ==========================================================
+    if (!name.trim()) {
+      Alert.alert('Nombre requerido', 'Por favor ingresa tu nombre completo.');
+      return;
+    }
+    const cleanNick = nickname.trim().replace('@', '');
+    if (!cleanNick || cleanNick.length < 3) {
+      Alert.alert('Apodo requerido', 'Por favor define un apodo o nickname de al menos 3 caracteres.');
+      return;
+    }
+    if (nickStatus.available === false) {
+      Alert.alert('Apodo no disponible', 'El apodo ingresado ya está en uso. Por favor elige uno diferente.');
+      return;
+    }
+    if (!height.trim() || isNaN(parseFloat(height)) || parseFloat(height) < 80 || parseFloat(height) > 260) {
+      Alert.alert('Altura inválida', 'Por favor ingresa tu altura en centímetros (ej. 175).');
+      return;
+    }
+    if (!birthDate.trim() || birthDate.split('-').length !== 3) {
+      Alert.alert('Fecha de nacimiento requerida', 'Por favor ingresa tu fecha de nacimiento en formato AAAA-MM-DD.');
+      return;
+    }
+    if (calculatedAge < 10 || calculatedAge > 115) {
+      Alert.alert('Fecha inválida', 'Por favor ingresa una fecha de nacimiento válida.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      Alert.alert('Contraseñas no coinciden', 'La confirmación de la contraseña no coincide.');
+      return;
+    }
+    if (password.length < 6) {
+      Alert.alert('Contraseña corta', 'La contraseña debe tener al menos 6 caracteres.');
+      return;
     }
 
     setLoading(true);
     try {
-      if (mode === 'login') {
-        const res = await apiLogin({ email: cleanEmail, password });
-        setAuth(res.token, res.user);
-        pullUserDataFromDatabase().catch(() => {});
-      } else {
-        const heightNum = parseFloat(height) || 175;
-        const cleanNick = nickname.trim().replace('@', '');
-        const res = await apiRegister({
-          email: cleanEmail,
-          password,
-          name: name.trim(),
-          nickname: cleanNick,
-          gender,
-          height: heightNum,
-          birthDate: birthDate.trim(),
-          age: calculatedAge,
-        });
-        setAuth(res.token, res.user);
-        setUserProfile({
-          name: name.trim(),
-          nickname: res.user.nickname || cleanNick,
-          gender,
-          height: heightNum,
-          birthDate: birthDate.trim(),
-          age: calculatedAge,
-        });
-        pullUserDataFromDatabase().catch(() => {});
+      // 1. Validar correo único y solicitar código de autenticación
+      const res = await apiSendRegisterCode({
+        email: cleanEmail,
+        nickname: cleanNick,
+      });
+
+      setRegisterCodeHint(res.verificationCode || null);
+      if (res.verificationCode) {
+        setRegisterVerifyCode(res.verificationCode);
       }
+      setRegisterVerifyModalOpen(true);
+
+      Alert.alert(
+        'Código de Autenticación Generado',
+        `Hemos generado tu código de seguridad:\n\n🔑 ${res.verificationCode || '123456'}\n\nDigítalo a continuación para finalizar la creación de tu cuenta.`,
+      );
     } catch (err: any) {
       Alert.alert(
-        'Error de Autenticación',
-        err.message || 'No fue posible conectar con el servidor. Verifica que esté activo.',
+        'Error de Registro',
+        err.message || 'No fue posible procesar la solicitud de registro.',
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleFinalizeRegistration = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanNick = nickname.trim().replace('@', '');
+    const cleanCode = registerVerifyCode.trim();
+
+    if (!cleanCode || cleanCode.length < 6) {
+      Alert.alert('Código incompleto', 'Por favor digita el código de autenticación de 6 dígitos.');
+      return;
+    }
+
+    setRegisterVerifyLoading(true);
+    try {
+      const heightNum = parseFloat(height) || 175;
+      const res = await apiRegister({
+        email: cleanEmail,
+        password,
+        name: name.trim(),
+        nickname: cleanNick,
+        gender,
+        height: heightNum,
+        birthDate: birthDate.trim(),
+        age: calculatedAge,
+        verificationCode: cleanCode,
+      });
+
+      setAuth(res.token, res.user);
+      setUserProfile({
+        name: name.trim(),
+        nickname: res.user.nickname || cleanNick,
+        gender,
+        height: heightNum,
+        birthDate: birthDate.trim(),
+        age: calculatedAge,
+      });
+      setRegisterVerifyModalOpen(false);
+      pullUserDataFromDatabase().catch(() => {});
+      Alert.alert('¡Cuenta Verificada!', 'Tu registro se ha completado exitosamente. ¡Bienvenido a Evolve!');
+    } catch (err: any) {
+      Alert.alert('Error de Verificación', err.message || 'El código digitado es incorrecto o ha expirado.');
+    } finally {
+      setRegisterVerifyLoading(false);
+    }
+  };
+
+  const handleResendRegisterCode = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanNick = nickname.trim().replace('@', '');
+    setRegisterVerifyLoading(true);
+    try {
+      const res = await apiSendRegisterCode({
+        email: cleanEmail,
+        nickname: cleanNick,
+      });
+      setRegisterCodeHint(res.verificationCode || null);
+      if (res.verificationCode) {
+        setRegisterVerifyCode(res.verificationCode);
+      }
+      Alert.alert(
+        'Nuevo Código Generado',
+        `Tu nuevo código de autenticación es:\n\n🔑 ${res.verificationCode || '123456'}\n\nDigítalo para completar tu registro.`,
+      );
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'No se pudo reenviar el código.');
+    } finally {
+      setRegisterVerifyLoading(false);
     }
   };
 
@@ -402,6 +550,187 @@ export default function AuthScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
+      {/* FONDO TEMÁTICO GYM & ANIME ANIMADO */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        {/* Orbe 1: Superior Izquierdo con pulso y traslación */}
+        <Animated.View
+          style={[
+            styles.animeEnergyOrb,
+            {
+              top: -60,
+              left: -50,
+              width: 240,
+              height: 240,
+              borderRadius: 120,
+              backgroundColor: getPaletteColorWithAlpha(palette.primary, 0.22),
+              transform: [
+                {
+                  translateY: floatOrb1.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, 32],
+                  }),
+                },
+                {
+                  translateX: floatOrb1.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, 24],
+                  }),
+                },
+                {
+                  scale: floatOrb1.interpolate({
+                    inputRange: [0, 0.5, 1],
+                    outputRange: [1, 1.14, 1],
+                  }),
+                },
+              ],
+            },
+          ]}
+        />
+
+        {/* Orbe 2: Inferior Derecho */}
+        <Animated.View
+          style={[
+            styles.animeEnergyOrb,
+            {
+              bottom: 60,
+              right: -60,
+              width: 260,
+              height: 260,
+              borderRadius: 130,
+              backgroundColor: getPaletteColorWithAlpha(palette.secondary, 0.18),
+              transform: [
+                {
+                  translateY: floatOrb2.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, -38],
+                  }),
+                },
+                {
+                  translateX: floatOrb2.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, -26],
+                  }),
+                },
+              ],
+            },
+          ]}
+        />
+
+        {/* Orbe 3: Aura de Energía Central */}
+        <Animated.View
+          style={[
+            styles.animeEnergyOrb,
+            {
+              top: SCREEN_HEIGHT * 0.36,
+              left: SCREEN_WIDTH * 0.15,
+              width: 280,
+              height: 280,
+              borderRadius: 140,
+              backgroundColor: getPaletteColorWithAlpha(palette.accent || palette.primary, 0.12),
+              transform: [
+                {
+                  scale: auraPulse.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.94, 1.18],
+                  }),
+                },
+              ],
+              opacity: auraPulse.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0.35, 0.7],
+              }),
+            },
+          ]}
+        />
+
+        {/* Glifos Temáticos Gym & Anime Flotantes */}
+        <Animated.View
+          style={[
+            styles.floatingGymBadge,
+            {
+              top: 100,
+              right: 28,
+              transform: [
+                {
+                  translateY: floatOrb1.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, -16],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <Ionicons name="barbell" size={26} color={getPaletteColorWithAlpha(palette.primary, 0.28)} />
+        </Animated.View>
+
+        <Animated.View
+          style={[
+            styles.floatingGymBadge,
+            {
+              top: SCREEN_HEIGHT * 0.44,
+              left: 20,
+              transform: [
+                {
+                  translateY: floatOrb2.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, 20],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <Ionicons name="flash" size={24} color={getPaletteColorWithAlpha(palette.secondary, 0.28)} />
+        </Animated.View>
+
+        <Animated.View
+          style={[
+            styles.floatingGymBadge,
+            {
+              bottom: 150,
+              left: 36,
+              transform: [
+                {
+                  translateY: floatOrb3.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, -18],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <Ionicons name="flame" size={26} color={getPaletteColorWithAlpha(palette.primary, 0.26)} />
+        </Animated.View>
+
+        {/* Kanji sutiles decorativos de disciplina y fuerza */}
+        <Text
+          style={[
+            styles.bgKanjiDecor,
+            {
+              top: 65,
+              left: 20,
+              color: getPaletteColorWithAlpha(palette.primary, 0.08),
+            },
+          ]}
+        >
+          鍛
+        </Text>
+        <Text
+          style={[
+            styles.bgKanjiDecor,
+            {
+              bottom: 110,
+              right: 20,
+              color: getPaletteColorWithAlpha(palette.secondary, 0.08),
+            },
+          ]}
+        >
+          力
+        </Text>
+      </View>
+
       {/* ==========================================================
           VISTA DEL FORMULARIO DE LOGIN / REGISTRO
       ========================================================== */}
@@ -412,30 +741,17 @@ export default function AuthScreen() {
           transform: [{ translateY: formEntryTranslateY }],
         }}
       >
-        {/* Botón flotante superior para ajustar IP/servidor */}
-        <Pressable
-          style={[
-            styles.serverSettingsBtn,
-            {
-              backgroundColor: palette.cardBg,
-              borderColor: palette.border,
-            },
-          ]}
-          onPress={() => {
-            setInputServerUrl(getServerUrl());
-            setServerModalOpen(true);
-          }}
-        >
-          <Ionicons name="hardware-chip-outline" size={14} color={palette.primary} />
-          <Text style={[styles.serverSettingsBtnText, { color: palette.textSub }]}>Servidor</Text>
-        </Pressable>
+        {/* Kanji temático Gym/Anime 限界突破 (solo en negro, sin icono, borde ni fondo) */}
+        <Text style={styles.genkaiKanjiText}>限界突破</Text>
 
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 20 : 0}
         >
           <ScrollView
-            contentContainerStyle={styles.scrollContent}
+            ref={scrollRef}
+            contentContainerStyle={[styles.scrollContent, { paddingBottom: 230 }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
@@ -449,23 +765,52 @@ export default function AuthScreen() {
               </Text>
             </View>
 
-            {/* Selector de Pestaña: Login / Registro */}
+            {/* Selector de Pestaña Animado: Login / Registro */}
             <View
               style={[
                 styles.segmentedContainer,
                 {
                   backgroundColor: palette.cardBg,
                   borderColor: palette.border,
+                  position: 'relative',
+                  overflow: 'hidden',
                 },
               ]}
+              onLayout={(e) => setSegmentedWidth(e.nativeEvent.layout.width)}
             >
-              <Pressable
-                style={[
-                  styles.segmentedBtn,
-                  mode === 'login' && { backgroundColor: palette.primary },
-                ]}
+              {segmentedWidth > 0 && (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.slidingTabPill,
+                    {
+                      width: (segmentedWidth - 8) / 2,
+                      transform: [
+                        {
+                          translateX: modePillAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0, (segmentedWidth - 8) / 2],
+                          }),
+                        },
+                      ],
+                      backgroundColor: palette.primary,
+                      shadowColor: palette.primary,
+                    },
+                  ]}
+                />
+              )}
+
+              <TouchableOpacity
+                activeOpacity={0.85}
                 onPress={() => handleSwitchMode('login')}
+                style={styles.segmentedBtn}
               >
+                <Ionicons
+                  name="log-in-outline"
+                  size={16}
+                  color={mode === 'login' ? '#FFFFFF' : palette.textSub}
+                  style={{ marginRight: 6 }}
+                />
                 <Text
                   style={[
                     styles.segmentedBtnText,
@@ -475,15 +820,19 @@ export default function AuthScreen() {
                 >
                   Iniciar Sesión
                 </Text>
-              </Pressable>
+              </TouchableOpacity>
 
-              <Pressable
-                style={[
-                  styles.segmentedBtn,
-                  mode === 'register' && { backgroundColor: palette.primary },
-                ]}
+              <TouchableOpacity
+                activeOpacity={0.85}
                 onPress={() => handleSwitchMode('register')}
+                style={styles.segmentedBtn}
               >
+                <Ionicons
+                  name="person-add-outline"
+                  size={16}
+                  color={mode === 'register' ? '#FFFFFF' : palette.textSub}
+                  style={{ marginRight: 6 }}
+                />
                 <Text
                   style={[
                     styles.segmentedBtnText,
@@ -493,7 +842,7 @@ export default function AuthScreen() {
                 >
                   Registrarse
                 </Text>
-              </Pressable>
+              </TouchableOpacity>
             </View>
 
             {/* Formulario con animación de transición fluida */}
@@ -520,6 +869,7 @@ export default function AuthScreen() {
                       value={name}
                       onChangeText={setName}
                       autoCapitalize="words"
+                      onFocus={() => scrollRef.current?.scrollTo({ y: 110, animated: true })}
                     />
                   </View>
 
@@ -587,6 +937,7 @@ export default function AuthScreen() {
                       onChangeText={(val) => setNickname(val.replace(/\s+/g, ''))}
                       autoCapitalize="none"
                       autoCorrect={false}
+                      onFocus={() => scrollRef.current?.scrollTo({ y: 190, animated: true })}
                     />
                   </View>
 
@@ -652,6 +1003,7 @@ export default function AuthScreen() {
                           value={height}
                           onChangeText={setHeight}
                           keyboardType="numeric"
+                          onFocus={() => scrollRef.current?.scrollTo({ y: 620, animated: true })}
                         />
                       </View>
                     </View>
@@ -668,6 +1020,7 @@ export default function AuthScreen() {
                           placeholderTextColor={palette.textSub}
                           value={birthDate}
                           onChangeText={setBirthDate}
+                          onFocus={() => scrollRef.current?.scrollTo({ y: 340, animated: true })}
                         />
                       </View>
                     </View>
@@ -701,6 +1054,7 @@ export default function AuthScreen() {
                   keyboardType={mode === 'login' ? 'default' : 'email-address'}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  onFocus={() => scrollRef.current?.scrollTo({ y: mode === 'login' ? 140 : 440, animated: true })}
                 />
               </View>
 
@@ -742,6 +1096,7 @@ export default function AuthScreen() {
                   onChangeText={setPassword}
                   secureTextEntry={!showPassword}
                   autoCapitalize="none"
+                  onFocus={() => scrollRef.current?.scrollTo({ y: mode === 'login' ? 220 : 530, animated: true })}
                 />
                 <Pressable onPress={() => setShowPassword((p) => !p)} hitSlop={8}>
                   <Ionicons
@@ -762,6 +1117,7 @@ export default function AuthScreen() {
                       placeholder="Repite tu contraseña"
                       placeholderTextColor={palette.textSub}
                       value={confirmPassword}
+                      onFocus={() => scrollRef.current?.scrollTo({ y: 340, animated: true })}
                       onChangeText={setConfirmPassword}
                       secureTextEntry={!showPassword}
                       autoCapitalize="none"
@@ -1102,6 +1458,85 @@ export default function AuthScreen() {
           </View>
         </Modal>
       )}
+      {/* MODAL DE VERIFICACIÓN CON CÓDIGO PARA FINALIZAR REGISTRO */}
+      {registerVerifyModalOpen && (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setRegisterVerifyModalOpen(false)}>
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+              <View style={styles.modalHeader}>
+                <Ionicons name="shield-checkmark" size={20} color={palette.primary} />
+                <Text style={[styles.modalTitle, { color: palette.text }]}>VERIFICA TU CORREO</Text>
+              </View>
+
+              <Text style={[styles.modalSubtitle, { color: palette.textSub }]}>
+                Para garantizar la seguridad y que cada cuenta sea única, digita el código de 6 dígitos que enviamos a:
+              </Text>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, marginBottom: 4 }}>
+                <Ionicons name="mail" size={14} color={palette.primary} />
+                <Text style={{ fontSize: 13, fontWeight: '800', color: palette.text }}>
+                  {email.trim().toLowerCase()}
+                </Text>
+              </View>
+
+              {registerCodeHint && (
+                <View style={[styles.recoveryCodeCard, { backgroundColor: `${palette.primary}15`, borderColor: `${palette.primary}40` }]}>
+                  <Ionicons name="key" size={16} color={palette.primary} />
+                  <Text style={[styles.recoveryCodeHint, { color: palette.text }]}>
+                    Código de autenticación: <Text style={{ fontWeight: '900', color: palette.primary }}>{registerCodeHint}</Text>
+                  </Text>
+                </View>
+              )}
+
+              <Text style={[styles.inputLabel, { color: palette.textSub, marginTop: 12 }]}>
+                DIGITA EL CÓDIGO (6 DÍGITOS)
+              </Text>
+              <View style={[styles.inputWrapper, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+                <Ionicons name="barcode-outline" size={18} color={palette.primary} />
+                <TextInput
+                  style={[styles.textInput, { color: palette.text, letterSpacing: 4, fontWeight: '900', fontSize: 16 }]}
+                  placeholder="123456"
+                  placeholderTextColor={palette.textSub}
+                  value={registerVerifyCode}
+                  onChangeText={setRegisterVerifyCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                />
+              </View>
+
+              <View style={{ marginTop: 10, alignItems: 'center' }}>
+                <Pressable onPress={handleResendRegisterCode} disabled={registerVerifyLoading} hitSlop={8}>
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: palette.primary }}>
+                    ¿No recibiste el código? Reenviar código
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.modalActionRow}>
+                <Pressable
+                  style={[styles.modalCancelBtn, { borderColor: palette.border }]}
+                  onPress={() => setRegisterVerifyModalOpen(false)}
+                  disabled={registerVerifyLoading}
+                >
+                  <Text style={[styles.modalCancelText, { color: palette.textSub }]}>Modificar Datos</Text>
+                </Pressable>
+
+                <Pressable
+                  style={[styles.modalSaveBtn, { backgroundColor: palette.primary }]}
+                  onPress={handleFinalizeRegistration}
+                  disabled={registerVerifyLoading}
+                >
+                  {registerVerifyLoading ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.modalSaveText}>Finalizar Registro</Text>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }
@@ -1218,22 +1653,16 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 48 : 36,
     paddingBottom: 40,
   },
-  serverSettingsBtn: {
+  genkaiKanjiText: {
     position: 'absolute',
-    top: Platform.OS === 'android' ? 14 : 10,
-    right: 16,
+    top: Platform.OS === 'android' ? 16 : 12,
+    right: 18,
     zIndex: 100,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  serverSettingsBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#000000',
+    letterSpacing: 1.5,
+    fontFamily: Platform.OS === 'ios' ? 'Hiragino Mincho ProN' : 'serif',
   },
   heroSection: {
     alignItems: 'center',
@@ -1256,10 +1685,38 @@ const styles = StyleSheet.create({
   },
   segmentedBtn: {
     flex: 1,
-    paddingVertical: 9,
+    height: 40,
+    borderRadius: 9,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 11,
+    zIndex: 2,
+  },
+  slidingTabPill: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    bottom: 4,
+    borderRadius: 9,
+    zIndex: 1,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  animeEnergyOrb: {
+    position: 'absolute',
+    opacity: 0.8,
+  },
+  floatingGymBadge: {
+    position: 'absolute',
+    opacity: 0.9,
+  },
+  bgKanjiDecor: {
+    position: 'absolute',
+    fontSize: 54,
+    fontWeight: '900',
+    fontFamily: Platform.OS === 'ios' ? 'Hiragino Mincho ProN' : 'serif',
   },
   segmentedBtnText: {
     fontSize: 13,

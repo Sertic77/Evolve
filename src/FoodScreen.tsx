@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState, useRef, useEffect } from 'react';
+import React, { useMemo, useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -149,9 +149,24 @@ export default function FoodScreen() {
     setPickerTarget(null);
   };
 
+  const isSwitchingTabRef = useRef(false);
+  const handleScrollEndDrag = (event: any) => {
+    const offsetY = event.nativeEvent.contentOffset.y;
+    const velocityY = event.nativeEvent.velocity?.y || 0;
+    if ((offsetY < -32 || (offsetY <= 0 && velocityY < -0.28)) && !isSwitchingTabRef.current) {
+      isSwitchingTabRef.current = true;
+      setTab((prev) => (prev === 0 ? 1 : 0));
+      setTimeout(() => {
+        isSwitchingTabRef.current = false;
+      }, 700);
+    }
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <ScrollView
+        onScrollEndDrag={handleScrollEndDrag}
+        scrollEventThrottle={16}
         contentContainerStyle={[
           styles.scrollContent,
           tab === 1 && { paddingBottom: 320 }, // <--- Espacio amplio para scrollear libremente sobre el teclado
@@ -181,7 +196,7 @@ export default function FoodScreen() {
         </View>
 
         {/* Resumen de Macros Animado */}
-        <MacroSummary m={total} />
+        <MacroSummary m={total} date={date} />
 
         {/* Selector Maestro de Pestaña Principal (Sticky al hacer scroll down) */}
         <View style={styles.stickyTabsContainer}>
@@ -290,6 +305,13 @@ function DayLog({
   const { ingredients, savedMeals, setDayMeals, upsertSavedMeal, activePaletteId, customPalettes } = useStore();
   const palette = getActivePalette({ activePaletteId, customPalettes });
   const [pickModalOpen, setPickModalOpen] = useState(false);
+
+  useEffect(() => {
+    useStore.getState().setModalOpen(pickModalOpen);
+    return () => {
+      useStore.getState().setModalOpen(false);
+    };
+  }, [pickModalOpen]);
   const { alertConfig, showAlert, hideAlert } = useCustomAlert();
 
   const setMeals = (m: MealBlock[]) => setDayMeals(dayKey, m);
@@ -301,11 +323,7 @@ function DayLog({
   const handleSaveBlockAsRecipe = (block: MealBlock) => {
     const validItems = block.items.filter((it) => it.ingredientId && it.grams > 0);
     if (validItems.length === 0) {
-      showAlert(
-        'Comida sin alimentos âš ï¸',
-        'Agrega al menos un ingrediente con su cantidad antes de guardarla como receta.',
-        'warning'
-      );
+      showAlert('Comida sin alimentos ⚠️', 'Agrega al menos un ingrediente con su cantidad antes de guardarla como receta.', 'warning');
       return;
     }
     const blockName = block.name.trim() || 'Comida guardada';
@@ -314,11 +332,7 @@ function DayLog({
       name: blockName,
       items: validItems.map((it) => ({ ...it, id: uid() })),
     });
-    showAlert(
-      'Â¡Comida guardada! ðŸ²',
-      `"${blockName}" ya estÃ¡ en tus recetas guardadas para usarla en cualquier dÃ­a.`,
-      'success'
-    );
+    showAlert('¡Comida guardada! 🍲', `"${blockName}" ya está en tus recetas guardadas para usarla en cualquier día.`, 'success');
   };
 
   return (
@@ -827,9 +841,9 @@ function IngredientFormModal({
 
               {/* Carbos, Proteína y Grasas */}
               <View style={{ flexDirection: 'row', gap: 10, marginBottom: homeWidgets?.sugar ? 12 : 20 }}>
-                {renderField('carbs', 'Carbos (g)', C.carbs, 'leaf')}
-                {renderField('protein', 'Proteína (g)', C.protein, 'flash')}
-                {renderField('fat', 'Grasas (g)', C.fat, 'water')}
+                {homeWidgets?.carbs !== false && renderField('carbs', 'Carbos (g)', C.carbs, 'leaf')}
+                {homeWidgets?.protein !== false && renderField('protein', 'Proteína (g)', C.protein, 'flash')}
+                {homeWidgets?.fat !== false && renderField('fat', 'Grasas (g)', C.fat, 'water')}
               </View>
 
               {/* Azúcar (si está habilitado en Home Display) */}

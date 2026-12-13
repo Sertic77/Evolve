@@ -223,7 +223,7 @@ export function calculateDailyCalorieTarget(
 /* ==========================================================
    METAS & OBJETIVOS CON FECHAS LÍMITE
 ========================================================== */
-export type GoalType = 'weight' | 'body_fat' | 'pr' | 'muscle' | 'calories' | 'custom';
+export type GoalType = 'weight' | 'body_fat' | 'pr' | 'muscle' | 'calories' | 'water' | 'custom';
 
 export type UserGoal = {
   id: string;
@@ -326,6 +326,7 @@ export type FriendMetrics = {
   bodyFat?: number; // %
   avgCalories: number; // kcal
   avgProtein: number; // g
+  waterLiters?: number; // L
   prs: FriendPR[];
   recentWorkouts: FriendRecentWorkout[];
   activeGoal?: string;
@@ -564,7 +565,18 @@ export function getFriendFullProfile(friend: FriendUser): FriendFullProfile {
         carbs: Math.round(((m.avgCalories || 2600) * 0.45) / 4),
         fat: Math.round(((m.avgCalories || 2600) * 0.25) / 9),
       },
-      waterLiters: 3.2,
+      waterLiters: (friend as any).waterLiters !== undefined
+        ? Number((friend as any).waterLiters)
+        : m.waterLiters !== undefined
+          ? Number(m.waterLiters)
+          : (friend as any).waterLogs && typeof (friend as any).waterLogs === 'object'
+            ? (() => {
+                const logs = (friend as any).waterLogs;
+                const d = Object.keys(logs).sort().reverse()[0];
+                const val = d ? Number(logs[d]) : 0;
+                return val > 30 ? Math.round((val / 1000) * 10) / 10 : Math.round(val * 10) / 10;
+              })()
+            : 2.5,
       loggedMealsToday: [
         { name: 'Desayuno Proteico (Huevos + Avena + Fruta)', calories: 650, protein: 42 },
         { name: 'Almuerzo (Pechuga + Arroz + Aguacate)', calories: 850, protein: 55 },
@@ -615,6 +627,7 @@ export const SEED_FRIENDS: FriendUser[] = [
       bodyFat: 14.2,
       avgCalories: 2850,
       avgProtein: 180,
+      waterLiters: 3.0,
       prs: [
         { exercise: 'Press de Banca Plano', weight: 115, reps: 5, date: '2026-10-24' },
         { exercise: 'Sentadilla Trasera', weight: 150, reps: 4, date: '2026-10-18' },
@@ -645,6 +658,7 @@ export const SEED_FRIENDS: FriendUser[] = [
       bodyFat: 19.5,
       avgCalories: 2200,
       avgProtein: 135,
+      waterLiters: 2.6,
       prs: [
         { exercise: 'Hip Thrust con Barra', weight: 165, reps: 8, date: '2026-10-28' },
         { exercise: 'Sentadilla Profunda', weight: 105, reps: 5, date: '2026-10-22' },
@@ -673,6 +687,7 @@ export const SEED_FRIENDS: FriendUser[] = [
       bodyFat: 16.0,
       avgCalories: 2500,
       avgProtein: 150,
+      waterLiters: 2.8,
       prs: [
         { exercise: 'Dominadas con Lastre', weight: 25, reps: 6, date: '2026-10-20' },
         { exercise: 'Remo Pendlay con Barra', weight: 90, reps: 8, date: '2026-10-14' },
@@ -700,6 +715,7 @@ export const SEED_FRIENDS: FriendUser[] = [
       bodyFat: 20.0,
       avgCalories: 2100,
       avgProtein: 125,
+      waterLiters: 2.3,
       prs: [
         { exercise: 'Clean & Jerk', weight: 70, reps: 1, date: '2026-10-26' },
         { exercise: 'Snatch (Arrancada)', weight: 52, reps: 1, date: '2026-10-19' },
@@ -1116,6 +1132,10 @@ export type HomeVisibleWidgets = {
   body: boolean;
   sugar: boolean;
   goals: boolean;
+  water: boolean;
+  protein?: boolean;
+  carbs?: boolean;
+  fat?: boolean;
 };
 
 export const PRESET_PALETTES: ColorPalette[] = [
@@ -1235,6 +1255,10 @@ export const DEFAULT_HOME_WIDGETS: HomeVisibleWidgets = {
   body: true,
   sugar: false,
   goals: true,
+  water: true,
+  protein: true,
+  carbs: true,
+  fat: true,
 };
 
 export function getFontFamily(fontOption: FontStyleOption): string | undefined {
@@ -1654,16 +1678,18 @@ const SEED_SUPPLEMENTS: Supplement[] = [
 ];
 
 type State = {
-  // Comida
+  // Comida & Hidratación
   ingredients: Ingredient[];
   savedMeals: SavedMeal[];
   logs: Record<string, MealBlock[]>;
-
+  waterLogs: Record<string, number>;
   upsertIngredient: (ing: Ingredient) => void;
   deleteIngredient: (id: string) => void;
   upsertSavedMeal: (m: SavedMeal) => void;
   deleteSavedMeal: (id: string) => void;
   setDayMeals: (date: string, meals: MealBlock[]) => void;
+  setWaterLog: (date: string, ml: number) => void;
+  addWaterLog: (date: string, ml: number) => void;
 
   // Entrenamiento
   exercises: Exercise[];
@@ -1778,6 +1804,7 @@ type State = {
   deletePalette: (id: string) => void;
   setTypography: (settings: Partial<TypographySettings>) => void;
   toggleHomeWidget: (widgetKey: keyof HomeVisibleWidgets) => void;
+  setHomeWidgets: (widgets: Partial<HomeVisibleWidgets>) => void;
 
   // Autenticación & Servidor Backend
   authToken: string | null;
@@ -1814,15 +1841,21 @@ type State = {
   ) => void;
   applyRemoteData: (records: Record<string, any>) => void;
   resetUserData: () => void;
+
+  // Control de modales abiertos para gestión de gestos
+  isModalOpen: boolean;
+  lastModalClosedAt: number;
+  setModalOpen: (open: boolean) => void;
 };
 
 export const useStore = create<State>()(
   persist(
     (set) => ({
-      // Comida
+      // Comida & Hidratación
       ingredients: SEED_INGREDIENTS,
       savedMeals: [],
       logs: {},
+      waterLogs: { [genRecentDateKey(0)]: 1750, [genRecentDateKey(1)]: 2250, [genRecentDateKey(2)]: 2500 },
 
       upsertIngredient: (ing) =>
         set((s) => {
@@ -1841,6 +1874,19 @@ export const useStore = create<State>()(
       deleteSavedMeal: (id) => set((s) => ({ savedMeals: s.savedMeals.filter((x) => x.id !== id) })),
 
       setDayMeals: (date, meals) => set((s) => ({ logs: { ...s.logs, [date]: meals } })),
+
+      setWaterLog: (date, ml) =>
+        set((s) => ({
+          waterLogs: { ...(s.waterLogs || {}), [date]: Math.max(0, ml) },
+        })),
+
+      addWaterLog: (date, ml) =>
+        set((s) => {
+          const current = (s.waterLogs || {})[date] || 0;
+          return {
+            waterLogs: { ...(s.waterLogs || {}), [date]: Math.max(0, current + ml) },
+          };
+        }),
 
       // Entrenamiento
       exercises: SEED_EXERCISES,
@@ -2381,7 +2427,7 @@ export const useStore = create<State>()(
             id: notif.senderId,
             name: notif.senderName,
             nickname: notif.senderNickname,
-            streak: 10,
+            streak: (notif as any).senderStreak || 0,
             level: notif.senderLevel,
             rank: notif.senderRank,
             todayWorkout: 'Entrenamiento Completado 🔥',
@@ -2800,6 +2846,14 @@ export const useStore = create<State>()(
           };
         }),
 
+      setHomeWidgets: (widgets) =>
+        set((s) => ({
+          homeWidgets: {
+            ...(s.homeWidgets || DEFAULT_HOME_WIDGETS),
+            ...widgets,
+          },
+        })),
+
       // Autenticación & Sesión
       authToken: null,
       authUser: null,
@@ -2890,6 +2944,7 @@ export const useStore = create<State>()(
           if (records.sentWorkoutInvites && Array.isArray(records.sentWorkoutInvites)) updates.sentWorkoutInvites = records.sentWorkoutInvites;
           if (records.sentChallenges && Array.isArray(records.sentChallenges)) updates.sentChallenges = records.sentChallenges;
           if (records.pendingSentRequestUserIds && Array.isArray(records.pendingSentRequestUserIds)) updates.pendingSentRequestUserIds = records.pendingSentRequestUserIds;
+          if (records.waterLogs && typeof records.waterLogs === 'object') updates.waterLogs = records.waterLogs;
           return updates;
         }),
       resetUserData: () =>
@@ -2897,6 +2952,7 @@ export const useStore = create<State>()(
           ingredients: SEED_INGREDIENTS,
           savedMeals: [],
           logs: {},
+          waterLogs: {},
           exercises: SEED_EXERCISES,
           workoutLogs: {},
           measurementLogs: {},
@@ -2918,6 +2974,15 @@ export const useStore = create<State>()(
           lastSyncedAt: null,
           syncError: null,
         }),
+
+      // Control de modales abiertos
+      isModalOpen: false,
+      lastModalClosedAt: 0,
+      setModalOpen: (open) =>
+        set({
+          isModalOpen: open,
+          lastModalClosedAt: open ? 0 : Date.now(),
+        }),
     }),
     {
       name: 'evolve-app-data',
@@ -2925,6 +2990,8 @@ export const useStore = create<State>()(
       merge: (persistedState: any, currentState) => ({
         ...currentState,
         ...(persistedState || {}),
+        isModalOpen: false,
+        lastModalClosedAt: 0,
         authToken: persistedState?.authToken || null,
         authUser: persistedState?.authUser || null,
         isAuthenticated: Boolean(persistedState?.authToken && persistedState?.authUser),
@@ -2965,6 +3032,7 @@ export const useStore = create<State>()(
         deletedPaletteIds: Array.isArray(persistedState?.deletedPaletteIds) ? persistedState.deletedPaletteIds : [],
         typography: { ...DEFAULT_TYPOGRAPHY, ...(persistedState?.typography || {}) },
         homeWidgets: { ...DEFAULT_HOME_WIDGETS, ...(persistedState?.homeWidgets || {}) },
+        waterLogs: persistedState?.waterLogs || currentState.waterLogs || {},
       }),
     },
   ),

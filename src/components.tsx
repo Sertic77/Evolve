@@ -16,14 +16,40 @@ import Svg, { Circle } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { C, GRADIENTS, fmt, registerThemeSheet, getPaletteColorWithAlpha } from './theme';
-import { FoodUnit, Ingredient, Macros, MealBlock, MealItem, scaleMacros, itemsTotal, uid, useStore, getActivePalette, ColorPalette } from './store';
+import { FoodUnit, Ingredient, Macros, MealBlock, MealItem, scaleMacros, itemsTotal, uid, useStore, getActivePalette, ColorPalette, dateKey } from './store';
 
 /* ---------------- Resumen de Macros (Animado con Fondo Flotante Anime) ---------------- */
-export function MacroSummary({ m }: { m: Macros }) {
+export function MacroSummary({ m, date }: { m: Macros; date?: Date }) {
   const activePaletteId = useStore((st) => st.activePaletteId);
   const customPalettes = useStore((st) => st.customPalettes);
   const homeWidgets = useStore((st) => st.homeWidgets);
+  const waterLogs = useStore((st) => st.waterLogs) || {};
+  const setWaterLog = useStore((st) => st.setWaterLog);
+  const addWaterLog = useStore((st) => st.addWaterLog);
+  const goals = useStore((st) => st.goals) || [];
   const palette = getActivePalette({ activePaletteId, customPalettes });
+
+  const [waterModalVisible, setWaterModalVisible] = useState(false);
+  const [customMlInput, setCustomMlInput] = useState('');
+
+  const currentDay = date || new Date();
+  const dayKey = dateKey(currentDay);
+  const currentWaterMl = (waterLogs && waterLogs[dayKey]) || 0;
+
+  const activeWaterGoal = (goals || []).find((g) => g.type === 'water' && !g.completed);
+  const isGoalInMl = (activeWaterGoal?.unit || 'L').toLowerCase() === 'ml';
+  const targetWaterMl = activeWaterGoal
+    ? (isGoalInMl ? (activeWaterGoal.targetValue || 2500) : Math.round((activeWaterGoal.targetValue || 2.5) * 1000))
+    : 2500;
+
+  const waterPct = targetWaterMl > 0 ? Math.round((currentWaterMl / targetWaterMl) * 100) : 0;
+
+  const waterDisplayCurrent = isGoalInMl
+    ? `${currentWaterMl} mL`
+    : `${(currentWaterMl / 1000).toFixed(1)} L`;
+  const waterDisplayTarget = isGoalInMl
+    ? `${targetWaterMl} mL`
+    : `${(targetWaterMl / 1000).toFixed(1)} L`;
 
   const size = 152;
   const stroke = 12;
@@ -291,7 +317,7 @@ export function MacroSummary({ m }: { m: Macros }) {
         colors={['transparent', 'transparent']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[s.cardGradient, { borderWidth: 0 }]}
+        style={[s.cardGradient, { borderWidth: 0, paddingBottom: 4 }]}
       >
         {/* Cabecera estilo Anime */}
         <View style={s.hudHeader}>
@@ -307,7 +333,7 @@ export function MacroSummary({ m }: { m: Macros }) {
             <Ionicons name="sparkles" size={11} color={palette.primary} />
             <Text style={[s.hudBadgeText, { color: palette.primary }]}>✦ BALANCE DEL DÍA ✦</Text>
           </View>
-          <Text style={s.kanjiDecor}>栄養ログ</Text>
+          <Text style={s.kanjiDecor}>粉骨砕身</Text>
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 14 }}>
@@ -393,9 +419,9 @@ export function MacroSummary({ m }: { m: Macros }) {
           {/* Barras de Macros Anime Pastel Animadas */}
           <View style={{ flex: 1, marginLeft: 18, gap: homeWidgets?.sugar ? 8 : 11 }}>
             {[
-              { label: 'Proteína', icon: 'flash' as const, color: colorProtein, val: m.protein, pct: totalMacrosKcal > 0 ? Math.round((kc.protein / totalMacrosKcal) * 100) : 0 },
-              { label: 'Carbos', icon: 'leaf' as const, color: colorCarbs, val: m.carbs, pct: totalMacrosKcal > 0 ? Math.round((kc.carbs / totalMacrosKcal) * 100) : 0 },
-              { label: 'Grasas', icon: 'water' as const, color: colorFat, val: m.fat, pct: totalMacrosKcal > 0 ? Math.round((kc.fat / totalMacrosKcal) * 100) : 0 },
+              ...(homeWidgets?.protein !== false ? [{ label: 'Proteína', icon: 'flash' as const, color: colorProtein, val: m.protein, pct: totalMacrosKcal > 0 ? Math.round((kc.protein / totalMacrosKcal) * 100) : 0 }] : []),
+              ...(homeWidgets?.carbs !== false ? [{ label: 'Carbos', icon: 'leaf' as const, color: colorCarbs, val: m.carbs, pct: totalMacrosKcal > 0 ? Math.round((kc.carbs / totalMacrosKcal) * 100) : 0 }] : []),
+              ...(homeWidgets?.fat !== false ? [{ label: 'Grasas', icon: 'water' as const, color: colorFat, val: m.fat, pct: totalMacrosKcal > 0 ? Math.round((kc.fat / totalMacrosKcal) * 100) : 0 }] : []),
               ...(homeWidgets?.sugar
                 ? [{ label: 'Azúcar', icon: 'cube-outline' as const, color: colorSugar, val: m.sugar || 0, pct: m.carbs > 0 ? Math.min(100, Math.round(((m.sugar || 0) / m.carbs) * 100)) : 0 }]
                 : []),
@@ -431,7 +457,339 @@ export function MacroSummary({ m }: { m: Macros }) {
             })}
           </View>
         </View>
+
+        {/* Barra de Hidratación / Agua en la esquina inferior derecha */}
+        {homeWidgets?.water !== false && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              marginTop: 2,
+              paddingTop: 0,
+              gap: 10,
+            }}
+          >
+            {/* Barra y texto de hidratación */}
+            <View style={{ flex: 1, maxWidth: 210, alignItems: 'flex-end' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 3 }}>
+                <Ionicons name="water" size={11} color="#06B6D4" />
+                <Text style={{ fontSize: 11, fontWeight: '700', color: palette.textSub }}>
+                  Agua:
+                </Text>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: '#06B6D4' }}>
+                  {activeWaterGoal ? `${waterDisplayCurrent} / ${waterDisplayTarget}` : waterDisplayCurrent}
+                </Text>
+                {activeWaterGoal && (
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: waterPct >= 100 ? '#10B981' : palette.textSub }}>
+                    ({waterPct}%)
+                  </Text>
+                )}
+              </View>
+              {activeWaterGoal && (
+                <View
+                  style={{
+                    width: '100%',
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: palette.isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <View
+                    style={{
+                      height: '100%',
+                      width: `${Math.min(100, Math.max(0, waterPct))}%`,
+                      backgroundColor: waterPct >= 100 ? '#10B981' : '#06B6D4',
+                      borderRadius: 3,
+                    }}
+                  />
+                </View>
+              )}
+            </View>
+
+            {/* Botón de agua en la esquina inferior derecha */}
+            <Pressable
+              onPress={() => setWaterModalVisible(true)}
+              style={({ pressed }) => [
+                {
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  backgroundColor: getPaletteColorWithAlpha('#06B6D4', 0.16),
+                  borderWidth: 1.5,
+                  borderColor: '#06B6D4',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                },
+                pressed && s.btnPressed,
+              ]}
+              hitSlop={8}
+            >
+              <Ionicons name="water" size={18} color="#06B6D4" />
+            </Pressable>
+          </View>
+        )}
       </LinearGradient>
+
+      {/* Modal Interactivo de Hidratación */}
+      <Modal
+        visible={waterModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setWaterModalVisible(false)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15, 23, 42, 0.72)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 20,
+          }}
+          onPress={() => setWaterModalVisible(false)}
+        >
+          <Pressable
+            style={{
+              width: '100%',
+              maxWidth: 380,
+              backgroundColor: palette.cardBg,
+              borderRadius: 24,
+              padding: 22,
+              borderWidth: 1.5,
+              borderColor: getPaletteColorWithAlpha('#06B6D4', 0.35),
+              shadowColor: '#06B6D4',
+              shadowOpacity: 0.25,
+              shadowRadius: 16,
+              elevation: 8,
+            }}
+            onPress={(e) => e.stopPropagation()}
+          >
+            {/* Header del Modal */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View
+                  style={{
+                    width: 42,
+                    height: 42,
+                    borderRadius: 21,
+                    backgroundColor: getPaletteColorWithAlpha('#06B6D4', 0.18),
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderWidth: 1.5,
+                    borderColor: '#06B6D4',
+                  }}
+                >
+                  <Ionicons name="water" size={22} color="#06B6D4" />
+                </View>
+                <View>
+                  <Text style={{ fontSize: 17, fontWeight: '800', color: palette.text }}>
+                    Registro de Agua
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '600', color: palette.textSub, textTransform: 'capitalize' }}>
+                    {currentDay.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'short' })}
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => setWaterModalVisible(false)}
+                style={({ pressed }) => [
+                  {
+                    width: 32,
+                    height: 32,
+                    borderRadius: 16,
+                    backgroundColor: palette.bg,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  },
+                  pressed && s.btnPressed,
+                ]}
+              >
+                <Ionicons name="close" size={18} color={palette.textSub} />
+              </Pressable>
+            </View>
+
+            {/* Balance Visual Central */}
+            <View
+              style={{
+                backgroundColor: palette.bg,
+                borderRadius: 16,
+                padding: 16,
+                alignItems: 'center',
+                marginBottom: 16,
+                borderWidth: 1,
+                borderColor: palette.border,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: palette.textSub, letterSpacing: 0.5 }}>
+                TOTAL TOMADO HOY
+              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginVertical: 4 }}>
+                <Text style={{ fontSize: 32, fontWeight: '900', color: '#06B6D4' }}>
+                  {currentWaterMl >= 1000 ? (currentWaterMl / 1000).toFixed(2) : currentWaterMl}
+                </Text>
+                <Text style={{ fontSize: 14, fontWeight: '800', color: palette.textSub }}>
+                  {currentWaterMl >= 1000 ? 'L' : 'mL'}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 12, fontWeight: '600', color: palette.textSub }}>
+                Meta diaria: {targetWaterMl >= 1000 ? (targetWaterMl / 1000).toFixed(1) : targetWaterMl} {targetWaterMl >= 1000 ? 'L' : 'mL'} · {waterPct}%
+              </Text>
+
+              <View
+                style={{
+                  width: '100%',
+                  height: 8,
+                  borderRadius: 4,
+                  backgroundColor: palette.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+                  marginTop: 10,
+                  overflow: 'hidden',
+                }}
+              >
+                <View
+                  style={{
+                    height: '100%',
+                    width: `${Math.min(100, Math.max(0, waterPct))}%`,
+                    backgroundColor: waterPct >= 100 ? '#10B981' : '#06B6D4',
+                    borderRadius: 4,
+                  }}
+                />
+              </View>
+            </View>
+
+            {/* Botones de Registro Rápido */}
+            <Text style={{ fontSize: 12, fontWeight: '700', color: palette.textSub, marginBottom: 8 }}>
+              Agregar rápido:
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+              {[
+                { label: '+250 mL', amount: 250, desc: 'Vaso' },
+                { label: '+500 mL', amount: 500, desc: 'Botella' },
+                { label: '+750 mL', amount: 750, desc: 'Shaker' },
+                { label: '+1.0 L', amount: 1000, desc: 'Termo' },
+              ].map((item) => (
+                <Pressable
+                  key={item.label}
+                  onPress={() => addWaterLog(dayKey, item.amount)}
+                  style={({ pressed }) => [
+                    {
+                      flex: 1,
+                      minWidth: '45%',
+                      backgroundColor: getPaletteColorWithAlpha('#06B6D4', 0.1),
+                      borderWidth: 1,
+                      borderColor: getPaletteColorWithAlpha('#06B6D4', 0.35),
+                      borderRadius: 12,
+                      paddingVertical: 10,
+                      paddingHorizontal: 12,
+                      alignItems: 'center',
+                    },
+                    pressed && s.btnPressed,
+                  ]}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#06B6D4' }}>
+                    {item.label}
+                  </Text>
+                  <Text style={{ fontSize: 10, fontWeight: '600', color: palette.textSub }}>
+                    {item.desc}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* Input Manual */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+              <TextInput
+                style={{
+                  flex: 1,
+                  height: 40,
+                  backgroundColor: palette.bg,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  paddingHorizontal: 12,
+                  fontSize: 13,
+                  color: palette.text,
+                }}
+                placeholder="Cantidad manual (mL)"
+                placeholderTextColor={palette.textSub}
+                keyboardType="numeric"
+                value={customMlInput}
+                onChangeText={setCustomMlInput}
+              />
+              <Pressable
+                onPress={() => {
+                  const val = parseInt(customMlInput, 10);
+                  if (!isNaN(val) && val > 0) {
+                    addWaterLog(dayKey, val);
+                    setCustomMlInput('');
+                  }
+                }}
+                style={({ pressed }) => [
+                  {
+                    height: 40,
+                    paddingHorizontal: 14,
+                    backgroundColor: '#06B6D4',
+                    borderRadius: 10,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  },
+                  pressed && s.btnPressed,
+                ]}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>
+                  + Sumar
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Botones de Corrección / Reset */}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+              <Pressable
+                onPress={() => {
+                  if (currentWaterMl > 0) {
+                    addWaterLog(dayKey, -250);
+                  }
+                }}
+                style={({ pressed }) => [
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingVertical: 6,
+                    paddingHorizontal: 8,
+                  },
+                  pressed && s.btnPressed,
+                ]}
+              >
+                <Ionicons name="remove-circle-outline" size={15} color={palette.textSub} />
+                <Text style={{ fontSize: 11, fontWeight: '600', color: palette.textSub }}>
+                  Restar 250 mL
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setWaterLog(dayKey, 0)}
+                style={({ pressed }) => [
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingVertical: 6,
+                    paddingHorizontal: 8,
+                  },
+                  pressed && s.btnPressed,
+                ]}
+              >
+                <Ionicons name="refresh-outline" size={14} color="#EF4444" />
+                <Text style={{ fontSize: 11, fontWeight: '600', color: '#EF4444' }}>
+                  Reiniciar día
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </Animated.View>
   );
 }
@@ -898,9 +1256,15 @@ export function MacroChips({ m, small }: { m: Macros; small?: boolean }) {
   return (
     <View style={s.chipsRow}>
       <MacroBadge icon="flame" color={colorKcal} text={`${Math.round(m.kcal || 0)} kcal`} small={small} palette={palette} />
-      <MacroBadge icon="leaf" color={colorCarbs} text={`C ${fmt(m.carbs)}g`} small={small} palette={palette} />
-      <MacroBadge icon="flash" color={colorProtein} text={`P ${fmt(m.protein)}g`} small={small} palette={palette} />
-      <MacroBadge icon="water" color={colorFat} text={`G ${fmt(m.fat)}g`} small={small} palette={palette} />
+      {homeWidgets?.carbs !== false && (
+        <MacroBadge icon="leaf" color={colorCarbs} text={`C ${fmt(m.carbs)}g`} small={small} palette={palette} />
+      )}
+      {homeWidgets?.protein !== false && (
+        <MacroBadge icon="flash" color={colorProtein} text={`P ${fmt(m.protein)}g`} small={small} palette={palette} />
+      )}
+      {homeWidgets?.fat !== false && (
+        <MacroBadge icon="water" color={colorFat} text={`G ${fmt(m.fat)}g`} small={small} palette={palette} />
+      )}
       {homeWidgets?.sugar && (
         <MacroBadge icon="cube-outline" color={colorSugar} text={`Az ${fmt(m.sugar || 0)}g`} small={small} palette={palette} />
       )}

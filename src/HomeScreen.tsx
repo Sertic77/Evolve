@@ -15,6 +15,8 @@ import {
   Easing,
   TouchableOpacity,
   useWindowDimensions,
+  ActivityIndicator,
+  PanResponder,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
@@ -47,9 +49,13 @@ import {
   BodyPartKey,
   FriendUser,
   SEED_FRIENDS,
+  DEFAULT_TYPOGRAPHY,
+  DEFAULT_HOME_WIDGETS,
+  HomeVisibleWidgets,
 } from './store';
 import { pushUserDataToDatabase, pullUserDataFromDatabase } from './syncService';
 import { FriendsModal, CalendarDatePickerModal } from './FriendsModal';
+import { apiCheckNickname } from './api';
 
 const COLOR_SWATCHES = [
   '#8B5CF6', // Lavanda
@@ -99,6 +105,8 @@ export interface XpBreakdown {
   completedGoalsCount: number;
   partnerWorkoutXp: number;
   partnerWorkoutsCount: number;
+  streakBonusXp: number;
+  workoutStreakCount: number;
   totalXp: number;
   userLevel: number;
   rankTitle: string;
@@ -136,26 +144,29 @@ export function calculateWorkoutStreak(
   const diffMs = today.getTime() - lastWorkoutDate.getTime();
   const daysSinceLast = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
 
-  // Regla de racha: Si pasan más de 5 días sin entrenar, la racha se corta (0)
-  if (daysSinceLast > 5) {
+  // Regla de racha: Si pasan más de 3 días sin entrenar (3 o más días sin registrar), la racha se rompe (0)
+  if (daysSinceLast > 3) {
     return { currentStreak: 0, lastWorkoutDate: lastDateStr, daysSinceLastWorkout: daysSinceLast };
   }
 
-  // Contar días de entreno acumulados en esta racha continua (sin pausas > 5 días entre sesiones)
-  let streak = 1;
+  // Contar días de entreno acumulados en esta racha continua (sin pausas > 3 días entre sesiones)
+  let rawStreak = 1;
   for (let i = trainedDates.length - 1; i > 0; i--) {
     const cur = new Date(`${trainedDates[i]}T12:00:00`);
     const prev = new Date(`${trainedDates[i - 1]}T12:00:00`);
     const gapDays = Math.round((cur.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24));
 
-    if (gapDays <= 5) {
-      streak++;
+    if (gapDays <= 3) {
+      rawStreak++;
     } else {
       break;
     }
   }
 
-  return { currentStreak: streak, lastWorkoutDate: lastDateStr, daysSinceLastWorkout: daysSinceLast };
+  // La racha comienza y se activa a partir de 3 días de entrenamiento
+  const currentStreak = rawStreak >= 3 ? rawStreak : 0;
+
+  return { currentStreak, lastWorkoutDate: lastDateStr, daysSinceLastWorkout: daysSinceLast };
 }
 
 export function calculateGoalCompletionXp(goal: UserGoal): {
@@ -219,7 +230,7 @@ export function calculateGoalCompletionXp(goal: UserGoal): {
       growthPercent = start > 0 ? Math.round((deltaCm / start) * 100) : 0;
       // Cada 1 cm de perímetro muscular = 35 XP
       growthXp = Math.min(300, Math.round(deltaCm * 35));
-    } else if (goal.type === 'calories') {
+    } else if (goal.type === 'calories' || goal.type === 'water') {
       const cur = Number(goal.currentValue) || 0;
       const p = target > 0 ? Math.min(100, Math.round((cur / target) * 100)) : 100;
       growthPercent = p;
@@ -491,7 +502,12 @@ export function calculateUserXpAndLevel(
     }
   });
 
-  const totalXp = foodXp + workoutXp + sleepXp + supplementsXp + measurementsXp + healthXp + goalsXp + partnerWorkoutXp;
+  // 10. Bonus de Racha de Entrenamientos Activa (a partir de 3 días consecutivos: +15 XP por día)
+  const streakData = calculateWorkoutStreak(workoutLogs);
+  const workoutStreakCount = streakData.currentStreak;
+  const streakBonusXp = workoutStreakCount >= 3 ? workoutStreakCount * 15 : 0;
+
+  const totalXp = foodXp + workoutXp + sleepXp + supplementsXp + measurementsXp + healthXp + goalsXp + partnerWorkoutXp + streakBonusXp;
 
   // Curva de Niveles Progresiva: Nivel L requiere 140 + (L - 1) * 45 XP
   let level = 1;
@@ -538,6 +554,8 @@ export function calculateUserXpAndLevel(
     completedGoalsCount,
     partnerWorkoutXp,
     partnerWorkoutsCount,
+    streakBonusXp,
+    workoutStreakCount,
     totalXp,
     userLevel: level,
     rankTitle,
@@ -556,6 +574,7 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
     deletedPaletteIds,
     typography,
     homeWidgets,
+    waterLogs,
     logs,
     ingredients,
     workoutLogs,
@@ -777,6 +796,33 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showGoalsModal, setShowGoalsModal] = useState(false);
   const [showFriendsModal, setShowFriendsModal] = useState(false);
+
+  // Sincronizar estado global de modal abierto para desactivar gestos laterales entre secciones
+  useEffect(() => {
+    const isAnyModalOpen = settingsModalOpen || showXpModal || showAvatarModal || showGoalsModal || showFriendsModal;
+    useStore.getState().setModalOpen(isAnyModalOpen);
+    return () => {
+      useStore.getState().setModalOpen(false);
+    };
+  }, [settingsModalOpen, showXpModal, showAvatarModal, showGoalsModal, showFriendsModal]);
+  // Detección de scroll hacia arriba / pull down en la cabecera para abrir la sección de amigos
+  const isOpeningFriendsRef = useRef(false);
+  const handleHomeScroll = (_event: any) => {
+    // No redirigimos mientras se arrastra con el dedo en pantalla
+  };
+
+  const handleHomeScrollEndDrag = (event: any) => {
+    const offsetY = event.nativeEvent.contentOffset.y;
+    const velocityY = event.nativeEvent.velocity?.y || 0;
+    // Solo cuando el usuario suelta el dedo tras el gesto de arrastre hacia abajo
+    if ((offsetY < -32 || (offsetY <= 0 && velocityY < -0.28)) && !showFriendsModal && !isOpeningFriendsRef.current) {
+      isOpeningFriendsRef.current = true;
+      setShowFriendsModal(true);
+      setTimeout(() => {
+        isOpeningFriendsRef.current = false;
+      }, 1000);
+    }
+  };
   const avatarZoomAnim = useRef(new Animated.Value(0)).current;
 
   // Amigos, Notificaciones e Invitaciones desde el store
@@ -1258,6 +1304,9 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
           { paddingTop: stickyHeaderHeight + 8 },
         ]}
         showsVerticalScrollIndicator={false}
+        onScroll={handleHomeScroll}
+        onScrollEndDrag={handleHomeScrollEndDrag}
+        scrollEventThrottle={16}
       >
 
         {/* ==========================================================
@@ -1328,8 +1377,21 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
               </Text>
 
               {activeGoals.length > 0 ? (() => {
+                const todayStr = dateKey(new Date());
+                const todayWater = (waterLogs && waterLogs[todayStr]) || 0;
                 const totalProgressSum = activeGoals.reduce((sum, g) => {
-                  const goal = g.type === 'calories' ? { ...g, currentValue: Math.round(totalKcal) } : g;
+                  const isWater = g.type === 'water';
+                  const curWaterVal = isWater
+                    ? (g.unit || 'L').toLowerCase() === 'ml'
+                      ? todayWater
+                      : Number((todayWater / 1000).toFixed(2))
+                    : g.currentValue;
+                  const goal =
+                    g.type === 'calories'
+                      ? { ...g, currentValue: Math.round(totalKcal) }
+                      : isWater
+                      ? { ...g, currentValue: curWaterVal }
+                      : g;
                   return sum + calculateGoalProgress(goal);
                 }, 0);
                 const globalProgress = Math.min(100, Math.round(totalProgressSum / activeGoals.length));
@@ -1532,25 +1594,48 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
 
               <View style={styles.metasLListWrap}>
                 {activeGoals.map((rawGoal) => {
+                  const todayStr = dateKey(new Date());
+                  const todayWater = (waterLogs && waterLogs[todayStr]) || 0;
+                  const isWaterGoal = rawGoal.type === 'water';
+                  const curWaterVal = isWaterGoal
+                    ? (rawGoal.unit || 'L').toLowerCase() === 'ml'
+                      ? todayWater
+                      : Number((todayWater / 1000).toFixed(2))
+                    : rawGoal.currentValue;
                   const goal =
                     rawGoal.type === 'calories'
                       ? { ...rawGoal, currentValue: Math.round(totalKcal) }
+                      : isWaterGoal
+                      ? { ...rawGoal, currentValue: curWaterVal }
                       : rawGoal;
                   const progress = calculateGoalProgress(goal);
                   const remaining = getGoalDaysRemaining(goal.targetDate);
                   const isCalGoal = goal.type === 'calories';
                   const isCalReached = isCalGoal && (goal.currentValue || 0) >= (goal.targetValue || 0);
+                  const isWaterReached = isWaterGoal && (goal.currentValue || 0) >= (goal.targetValue || 0);
                   return (
                     <View key={goal.id} style={styles.metasLItemRow}>
                       <View style={styles.metasLItemTop}>
-                        <View style={[styles.metasLTag, isCalGoal && { backgroundColor: 'rgba(245, 158, 11, 0.2)' }]}>
-                          <Text style={[styles.metasLTagText, isCalGoal && { color: '#F59E0B' }]}>
+                        <View
+                          style={[
+                            styles.metasLTag,
+                            isCalGoal && { backgroundColor: 'rgba(245, 158, 11, 0.2)' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.metasLTagText,
+                              isCalGoal && { color: '#F59E0B' },
+                            ]}
+                          >
                             {getGoalCategoryIcon(goal.type)} {goal.categoryLabel || getGoalCategoryLabel(goal.type)}
                           </Text>
                         </View>
-                        <Text style={[styles.metasLDatePill, { fontFamily: subtitleFont }, isCalReached && { color: '#10B981', fontWeight: '800' }]}>
+                        <Text style={[styles.metasLDatePill, { fontFamily: subtitleFont }, (isCalReached || isWaterReached) && { color: '#10B981', fontWeight: '800' }]}>
                           {isCalGoal && isCalReached
                             ? '🔥 ¡Mínimo alcanzado hoy!'
+                            : isWaterGoal && isWaterReached
+                            ? '💧 ¡Meta de agua cumplida!'
                             : `🗓️ ${formatGoalDate(goal.targetDate)} (${remaining.text})`}
                         </Text>
                       </View>
@@ -1649,24 +1734,30 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
 
                 {/* Desglose de Macros usando colores de la paleta */}
                 <View style={styles.macroPillRow}>
-                  <View style={[styles.macroPill, { backgroundColor: `${c3}15` }]}>
-                    <Text style={[styles.macroPillLabel, { color: c3 }]}>P</Text>
-                    <Text style={[styles.macroPillVal, { color: palette.text, fontFamily: dataFont }]}>
-                      {fmt(totalProtein * growthProgress)}g
-                    </Text>
-                  </View>
-                  <View style={[styles.macroPill, { backgroundColor: `${c2}15` }]}>
-                    <Text style={[styles.macroPillLabel, { color: c2 }]}>C</Text>
-                    <Text style={[styles.macroPillVal, { color: palette.text, fontFamily: dataFont }]}>
-                      {fmt(totalCarbs * growthProgress)}g
-                    </Text>
-                  </View>
-                  <View style={[styles.macroPill, { backgroundColor: `${c4}15` }]}>
-                    <Text style={[styles.macroPillLabel, { color: c4 }]}>G</Text>
-                    <Text style={[styles.macroPillVal, { color: palette.text, fontFamily: dataFont }]}>
-                      {fmt(totalFat * growthProgress)}g
-                    </Text>
-                  </View>
+                  {homeWidgets?.protein !== false && (
+                    <View style={[styles.macroPill, { backgroundColor: `${c3}15` }]}>
+                      <Text style={[styles.macroPillLabel, { color: c3 }]}>P</Text>
+                      <Text style={[styles.macroPillVal, { color: palette.text, fontFamily: dataFont }]}>
+                        {fmt(totalProtein * growthProgress)}g
+                      </Text>
+                    </View>
+                  )}
+                  {homeWidgets?.carbs !== false && (
+                    <View style={[styles.macroPill, { backgroundColor: `${c2}15` }]}>
+                      <Text style={[styles.macroPillLabel, { color: c2 }]}>C</Text>
+                      <Text style={[styles.macroPillVal, { color: palette.text, fontFamily: dataFont }]}>
+                        {fmt(totalCarbs * growthProgress)}g
+                      </Text>
+                    </View>
+                  )}
+                  {homeWidgets?.fat !== false && (
+                    <View style={[styles.macroPill, { backgroundColor: `${c4}15` }]}>
+                      <Text style={[styles.macroPillLabel, { color: c4 }]}>G</Text>
+                      <Text style={[styles.macroPillVal, { color: palette.text, fontFamily: dataFont }]}>
+                        {fmt(totalFat * growthProgress)}g
+                      </Text>
+                    </View>
+                  )}
                   {homeWidgets?.sugar && (
                     <View style={[styles.macroPill, { backgroundColor: `${c5 || c1}15` }]}>
                       <Text style={[styles.macroPillLabel, { color: c5 || c1 }]}>Az</Text>
@@ -2207,16 +2298,33 @@ function XpInfoModal({
               </View>
             </LinearGradient>
 
-            {/* Regla de Racha de Entrenamientos */}
+            {/* Regla de Racha de Entrenamientos & Bonus */}
             <View style={[xpStyles.streakRuleCard, { backgroundColor: `${c2}14`, borderColor: c2 }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                <Ionicons name="flame" size={17} color={c2} />
-                <Text style={[xpStyles.streakRuleTitle, { color: c2 }]}>
-                  Racha de Entrenamientos
-                </Text>
+              <View style={xpStyles.streakRuleHeaderContainer}>
+                <View style={xpStyles.streakRuleTitleRow}>
+                  <Ionicons name="flame" size={18} color={c2} />
+                  <Text style={[xpStyles.streakRuleTitle, { color: c2 }]}>
+                    Racha de Entrenamientos & Bonus
+                  </Text>
+                </View>
+                {xpBreakdown.workoutStreakCount >= 3 ? (
+                  <View style={[xpStyles.activeStreakTag, { backgroundColor: `${c2}22`, borderColor: c2 }]}>
+                    <Text style={[xpStyles.activeStreakTagText, { color: c2 }]}>
+                      🔥 {xpBreakdown.workoutStreakCount} DÍAS ACTIVOS (+{xpBreakdown.streakBonusXp} XP)
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={[xpStyles.activeStreakTag, { backgroundColor: 'rgba(148, 163, 184, 0.15)', borderColor: '#94A3B8' }]}>
+                    <Text style={[xpStyles.activeStreakTagText, { color: palette.textSub }]}>
+                      Comienza al 3er día
+                    </Text>
+                  </View>
+                )}
               </View>
               <Text style={[xpStyles.streakRuleDesc, { color: palette.text }]}>
-                Muestra los días de entrenamiento que llevas acumulados. Se mantiene activa mientras entrenes con constancia; si pasan <Text style={{ fontWeight: '800', color: c2 }}>más de 5 días sin entrenar</Text>, la racha se corta y vuelve a 0.
+                • <Text style={{ fontWeight: '800', color: c2 }}>Comienzo de Racha: </Text>La racha se enciende a partir de <Text style={{ fontWeight: '800', color: c2 }}>3 días continuos de entrenamiento</Text>.{'\n'}
+                • <Text style={{ fontWeight: '800', color: '#10B981' }}>Bonus de Puntos XP: </Text>Al tener la racha activa ganas <Text style={{ fontWeight: '800', color: '#10B981' }}>+15 XP por cada día</Text> de racha acumulado.{'\n'}
+                • <Text style={{ fontWeight: '800', color: '#EF4444' }}>Corte de Racha: </Text>Se rompe y vuelve a 0 si dejas de entrenar durante <Text style={{ fontWeight: '800', color: '#EF4444' }}>3 días seguidos</Text>.
               </Text>
             </View>
 
@@ -2238,11 +2346,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     1. Comida & Nutrición
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: `${c1}20` }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: c1 }]}>Prioridad #1</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: `${c1}20`, borderColor: c1 }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: c1 }]}>
+                        +{xpBreakdown.foodXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: `${c1}20` }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: c1 }]}>Prioridad #1</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: c1 }]}>
@@ -2264,11 +2379,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     2. Entrenamiento & Gym
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: `${c2}20` }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: c2 }]}>Prioridad #2</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: `${c2}20`, borderColor: c2 }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: c2 }]}>
+                        +{xpBreakdown.workoutXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: `${c2}20` }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: c2 }]}>Prioridad #2</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: c2 }]}>
@@ -2290,11 +2412,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     3. Sueño & Descanso
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: '#38BDF820' }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: '#38BDF8' }]}>Prioridad #3</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: '#38BDF820', borderColor: '#38BDF8' }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: '#38BDF8' }]}>
+                        +{xpBreakdown.sleepXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: '#38BDF820' }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: '#38BDF8' }]}>Prioridad #3</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: '#38BDF8' }]}>
@@ -2316,11 +2445,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     4. Suplementación Diaria
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: '#F59E0B20' }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: '#F59E0B' }]}>Prioridad #4</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: '#F59E0B20', borderColor: '#F59E0B' }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: '#F59E0B' }]}>
+                        +{xpBreakdown.supplementsXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: '#F59E0B20' }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: '#F59E0B' }]}>Prioridad #4</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: '#F59E0B' }]}>
@@ -2342,11 +2478,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     5. Medidas Corporales & Peso
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: '#10B98120' }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: '#10B981' }]}>Prioridad #5</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: '#10B98120', borderColor: '#10B981' }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: '#10B981' }]}>
+                        +{xpBreakdown.measurementsXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: '#10B98120' }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: '#10B981' }]}>Prioridad #5</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: '#10B981' }]}>
@@ -2368,11 +2511,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     6. Biomarcadores Clínicos
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: '#EC489920' }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: '#EC4899' }]}>Salud</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: '#EC489920', borderColor: '#EC4899' }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: '#EC4899' }]}>
+                        +{xpBreakdown.healthXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: '#EC489920' }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: '#EC4899' }]}>Salud</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: '#EC4899' }]}>
@@ -2394,11 +2544,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     7. Metas y Retos Cumplidos
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: '#F59E0B20' }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: '#F59E0B' }]}>Gran Recompensa</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: '#F59E0B20', borderColor: '#F59E0B' }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: '#F59E0B' }]}>
+                        +{xpBreakdown.goalsXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: '#F59E0B20' }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: '#F59E0B' }]}>Gran Recompensa</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: '#F59E0B' }]}>
@@ -2422,11 +2579,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     8. Duelos y Retos entre Atletas (1 vs 1)
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: 'rgba(239, 68, 68, 0.18)' }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: '#EF4444' }]}>PvP / Retos</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: 'rgba(239, 68, 68, 0.18)', borderColor: '#EF4444' }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: '#EF4444' }]}>
+                        PvP 1 vs 1
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: 'rgba(239, 68, 68, 0.18)' }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: '#EF4444' }]}>PvP / Retos</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: '#EF4444' }]}>
@@ -2447,11 +2611,18 @@ function XpInfoModal({
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={xpStyles.metricHeaderRow}>
-                  <Text style={[xpStyles.metricTitle, { color: palette.text }]}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
                     9. Entrenamiento Conjunto con Amigos
                   </Text>
-                  <View style={[xpStyles.priorityBadge, { backgroundColor: 'rgba(59, 130, 246, 0.18)' }]}>
-                    <Text style={[xpStyles.priorityBadgeText, { color: '#3B82F6' }]}>Compañerismo</Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: 'rgba(59, 130, 246, 0.18)', borderColor: '#3B82F6' }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: '#3B82F6' }]}>
+                        +{xpBreakdown.partnerWorkoutXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: 'rgba(59, 130, 246, 0.18)' }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: '#3B82F6' }]}>Compañerismo</Text>
+                    </View>
                   </View>
                 </View>
                 <Text style={[xpStyles.metricPoints, { color: '#3B82F6' }]}>
@@ -2463,6 +2634,42 @@ function XpInfoModal({
                 </Text>
                 <Text style={[xpStyles.metricUserStat, { color: palette.textSub }]}>
                   Has completado: <Text style={{ color: palette.text, fontWeight: '700' }}>{xpBreakdown.partnerWorkoutsCount} entrenos conjuntos</Text> ({xpBreakdown.partnerWorkoutXp} XP)
+                </Text>
+              </View>
+            </View>
+
+            {/* 10. Bonus de Racha de Entrenamientos Activa */}
+            <View style={[xpStyles.metricCard, { backgroundColor: palette.bg, borderColor: c2, borderWidth: 1.5 }]}>
+              <View style={[xpStyles.metricIconWrap, { backgroundColor: `${c2}22` }]}>
+                <Ionicons name="flame" size={20} color={c2} />
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <View style={xpStyles.metricHeaderRow}>
+                  <Text style={[xpStyles.metricTitle, { color: palette.text, flex: 1 }]}>
+                    10. Bonus de Racha Activa (≥ 3 días)
+                  </Text>
+                  <View style={xpStyles.metricHeaderBadges}>
+                    <View style={[xpStyles.metricPointsTag, { backgroundColor: `${c2}22`, borderColor: c2 }]}>
+                      <Text style={[xpStyles.metricPointsTagText, { color: c2 }]}>
+                        +{xpBreakdown.streakBonusXp.toLocaleString()} XP
+                      </Text>
+                    </View>
+                    <View style={[xpStyles.priorityBadge, { backgroundColor: `${c2}22` }]}>
+                      <Text style={[xpStyles.priorityBadgeText, { color: c2 }]}>Constancia</Text>
+                    </View>
+                  </View>
+                </View>
+                <Text style={[xpStyles.metricPoints, { color: c2 }]}>
+                  🔥 +15 XP por cada día de racha activa
+                </Text>
+                <Text style={[xpStyles.metricExpl, { color: palette.textSub }]}>
+                  Premia la disciplina ininterrumpida de tus entrenamientos:{'\n'}
+                  • <Text style={{ fontWeight: '800', color: c2 }}>Comienzo: </Text>La racha se enciende a partir del <Text style={{ fontWeight: '800', color: c2 }}>3er día de entrenamiento</Text>.{'\n'}
+                  • <Text style={{ fontWeight: '800', color: '#10B981' }}>Bonus: </Text>Cada día de racha activa otorga <Text style={{ fontWeight: '800', color: '#10B981' }}>+15 XP extra</Text> a tu nivel.{'\n'}
+                  • <Text style={{ fontWeight: '800', color: '#EF4444' }}>Corte: </Text>Si dejas de entrenar durante <Text style={{ fontWeight: '800', color: '#EF4444' }}>3 días seguidos</Text>, la racha se rompe y vuelve a 0.
+                </Text>
+                <Text style={[xpStyles.metricUserStat, { color: palette.textSub }]}>
+                  Tu racha actual: <Text style={{ color: palette.text, fontWeight: '700' }}>{xpBreakdown.workoutStreakCount >= 3 ? `${xpBreakdown.workoutStreakCount} días acumulados` : `${xpBreakdown.workoutStreakCount}/3 días para activar`}</Text> ({xpBreakdown.streakBonusXp} XP bonus)
                 </Text>
               </View>
             </View>
@@ -2537,6 +2744,31 @@ const xpStyles = StyleSheet.create({
     padding: 14,
     borderWidth: 1,
     marginBottom: 14,
+  },
+  streakRuleHeaderContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  streakRuleTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  activeStreakTag: {
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignSelf: 'flex-start',
+  },
+  activeStreakTagText: {
+    fontSize: 10.5,
+    fontWeight: '800',
   },
   streakRuleTitle: {
     fontSize: 13,
@@ -2643,6 +2875,26 @@ const xpStyles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  metricHeaderBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+  },
+  metricPointsTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 7,
+    borderWidth: 1,
+  },
+  metricPointsTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
   metricTitle: {
     fontSize: 13.5,
@@ -2976,13 +3228,35 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
     deletePalette,
     deletedPaletteIds,
     setTypography,
-    toggleHomeWidget,
+    setHomeWidgets,
     authUser,
     logout,
     syncStatus,
     lastSyncedAt,
     syncError,
   } = useStore();
+
+  // Estados Borrador (Draft) para Settings: Solo se guardan al pulsar el botón "Guardar Cambios"
+  const [draftPaletteId, setDraftPaletteId] = useState(activePaletteId);
+  const [draftTypography, setDraftTypography] = useState(typography || DEFAULT_TYPOGRAPHY);
+  const [draftHomeWidgets, setDraftHomeWidgets] = useState(homeWidgets || DEFAULT_HOME_WIDGETS);
+
+  useEffect(() => {
+    if (visible) {
+      setDraftPaletteId(activePaletteId);
+      setDraftTypography(typography || DEFAULT_TYPOGRAPHY);
+      setDraftHomeWidgets(homeWidgets || DEFAULT_HOME_WIDGETS);
+    }
+  }, [visible, activePaletteId, typography, homeWidgets]);
+
+  const subtitleFont = getFontFamily(draftTypography?.subtitles || 'system');
+
+  const toggleDraftWidget = (key: keyof HomeVisibleWidgets) => {
+    setDraftHomeWidgets((prev: HomeVisibleWidgets) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
 
   const [syncLoading, setSyncLoading] = useState(false);
   const { alertConfig, showAlert, hideAlert } = useCustomAlert();
@@ -3117,6 +3391,10 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
   const [editGender, setEditGender] = useState<GenderOption>(userProfile?.gender || 'Masculino');
   const editCalculatedAge = useMemo(() => calculateAgeFromBirthDate(editBirthDate), [editBirthDate]);
 
+  const [nickChecking, setNickChecking] = useState(false);
+  const [nickAvailable, setNickAvailable] = useState<boolean | null>(true);
+  const [nickMessage, setNickMessage] = useState<string>('');
+
   useEffect(() => {
     if (visible && userProfile) {
       setEditName(userProfile.name || '');
@@ -3124,8 +3402,59 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
       setEditHeight(userProfile.height ? String(userProfile.height) : '');
       setEditBirthDate(userProfile.birthDate || '2001-08-15');
       setEditGender(userProfile.gender || 'Masculino');
+      setNickAvailable(true);
+      setNickMessage('Tu nickname actual');
+      setNickChecking(false);
     }
   }, [visible, userProfile]);
+
+  // Verificación reactiva con debounce de disponibilidad de nickname
+  useEffect(() => {
+    const raw = editNick.trim().replace(/^@+/, '');
+    const currentClean = (userProfile?.nickname || '').trim().replace(/^@+/, '');
+
+    if (!raw) {
+      setNickAvailable(false);
+      setNickMessage('Ingresa un nickname');
+      setNickChecking(false);
+      return;
+    }
+
+    if (raw.toLowerCase() === currentClean.toLowerCase()) {
+      setNickAvailable(true);
+      setNickMessage('Tu nickname actual');
+      setNickChecking(false);
+      return;
+    }
+
+    if (raw.length < 3) {
+      setNickAvailable(false);
+      setNickMessage('El apodo debe tener al menos 3 caracteres');
+      setNickChecking(false);
+      return;
+    }
+
+    setNickChecking(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiCheckNickname(raw, authUser?.id);
+        if (res.available) {
+          setNickAvailable(true);
+          setNickMessage(`@${raw} está disponible`);
+        } else {
+          setNickAvailable(false);
+          setNickMessage(res.message || `@${raw} ya está en uso`);
+        }
+      } catch {
+        setNickAvailable(null);
+        setNickMessage('No se pudo verificar disponibilidad');
+      } finally {
+        setNickChecking(false);
+      }
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [editNick, userProfile?.nickname, authUser?.id]);
 
   const handleSaveCustomPalette = () => {
     if (!newPaletteName.trim() || newColors.length < 2) return;
@@ -3151,10 +3480,16 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
   };
 
   const handleSaveProfile = () => {
+    const rawClean = editNick.trim().replace(/^@+/, '');
+    const currentClean = (userProfile?.nickname || '').trim().replace(/^@+/, '');
+    if (rawClean.toLowerCase() !== currentClean.toLowerCase() && nickAvailable === false) {
+      showAlert('Nickname no disponible ⚠️', nickMessage || 'El apodo ingresado ya está en uso. Por favor elige otro.', 'warning');
+      return;
+    }
     const ageNum = calculateAgeFromBirthDate(editBirthDate);
     setUserProfile({
       name: editName.trim(),
-      nickname: editNick.trim().replace('@', ''),
+      nickname: rawClean || currentClean,
       height: editHeight.trim() ? parseFloat(editHeight) || undefined : undefined,
       birthDate: editBirthDate.trim(),
       age: ageNum,
@@ -3242,7 +3577,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                   {/* Grid / Lista de Paletas */}
                   <View style={modalStyles.paletteGrid}>
                     {allPalettes.map((p) => {
-                      const isSelected = p.id === activePaletteId;
+                      const isSelected = p.id === draftPaletteId;
                       const sampleColors = p.colors && p.colors.length >= 2 ? p.colors : [p.primary, p.secondary];
                       return (
                         <Pressable
@@ -3255,7 +3590,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                               borderWidth: isSelected ? 2.5 : 1,
                             },
                           ]}
-                          onPress={() => setActivePalette(p.id)}
+                          onPress={() => setDraftPaletteId(p.id)}
                         >
                           <View style={modalStyles.paletteCardContentRow}>
                             <View style={{ flex: 1, marginRight: 8 }}>
@@ -3594,7 +3929,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                   <TypographyCategoryRow
                     categoryTitle="TÍTULOS"
                     categoryDesc="Encabezados grandes y nombres de módulos"
-                    currentValue={typography?.titles || 'system'}
+                    currentValue={draftTypography?.titles || 'system'}
                     onSelect={(fontKey) => setTypography({ titles: fontKey })}
                     palette={palette}
                   />
@@ -3602,24 +3937,24 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                   <TypographyCategoryRow
                     categoryTitle="SUBTÍTULOS"
                     categoryDesc="Metas, etiquetas y encabezados de sección"
-                    currentValue={typography?.subtitles || 'system'}
-                    onSelect={(fontKey) => setTypography({ subtitles: fontKey })}
+                    currentValue={draftTypography?.subtitles || 'system'}
+                    onSelect={(fontKey) => setDraftTypography((prev) => ({ ...prev, subtitles: fontKey }))}
                     palette={palette}
                   />
 
                   <TypographyCategoryRow
                     categoryTitle="TEXTOS"
                     categoryDesc="Párrafos, notas, descripciones y listas"
-                    currentValue={typography?.body || 'system'}
-                    onSelect={(fontKey) => setTypography({ body: fontKey })}
+                    currentValue={draftTypography?.body || 'system'}
+                    onSelect={(fontKey) => setDraftTypography((prev) => ({ ...prev, body: fontKey }))}
                     palette={palette}
                   />
 
                   <TypographyCategoryRow
                     categoryTitle="DATOS Y NÚMEROS"
                     categoryDesc="Kcal, gramos, series, repeticiones y presión arterial"
-                    currentValue={typography?.data || 'system'}
-                    onSelect={(fontKey) => setTypography({ data: fontKey })}
+                    currentValue={draftTypography?.data || 'system'}
+                    onSelect={(fontKey) => setDraftTypography((prev) => ({ ...prev, data: fontKey }))}
                     palette={palette}
                   />
 
@@ -3645,7 +3980,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                         modalStyles.typePreviewTitle,
                         {
                           color: palette.text,
-                          fontFamily: getFontFamily(typography?.titles || 'system'),
+                          fontFamily: getFontFamily(draftTypography?.titles || 'system'),
                         },
                       ]}
                     >
@@ -3657,7 +3992,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                         modalStyles.typePreviewSub,
                         {
                           color: palette.textSub,
-                          fontFamily: getFontFamily(typography?.subtitles || 'system'),
+                          fontFamily: getFontFamily(draftTypography?.subtitles || 'system'),
                         },
                       ]}
                     >
@@ -3669,7 +4004,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                         modalStyles.typePreviewBody,
                         {
                           color: palette.textSub,
-                          fontFamily: getFontFamily(typography?.body || 'system'),
+                          fontFamily: getFontFamily(draftTypography?.body || 'system'),
                         },
                       ]}
                     >
@@ -3682,7 +4017,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                           modalStyles.typePreviewDataVal,
                           {
                             color: palette.primary,
-                            fontFamily: getFontFamily(typography?.data || 'system'),
+                            fontFamily: getFontFamily(draftTypography?.data || 'system'),
                           },
                         ]}
                       >
@@ -3695,7 +4030,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
             </View>
 
             {/* ==========================================================
-                OPCIÓN 3: HOME DISPLAY (DESPLEGABLE)
+                OPCIÓN 3: DISPLAY (DESPLEGABLE: GENERAL & HOME)
             ========================================================== */}
             <View style={[modalStyles.accordionCard, { borderColor: palette.border }]}>
               <Pressable
@@ -3713,10 +4048,10 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                 </View>
                 <View style={{ flex: 1, marginLeft: 10 }}>
                   <Text style={[modalStyles.accordionTitle, { color: palette.text }]}>
-                    Home Display
+                    Display
                   </Text>
                   <Text style={[modalStyles.accordionDesc, { color: palette.textSub }]}>
-                    Activa o desactiva las tarjetas de la pantalla principal
+                    Personaliza la visibilidad de elementos en la pantalla de inicio y nutrición general
                   </Text>
                 </View>
                 <Ionicons
@@ -3728,17 +4063,44 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
 
               {expandedSection === 'widgets' && (
                 <View style={modalStyles.accordionContent}>
-                  <Text style={[modalStyles.contentSubNotice, { color: palette.textSub }]}>
-                    Enciende o apaga los módulos visibles según tus prioridades:
+                  {/* SUBTÍTULO GENERAL */}
+                  <View style={modalStyles.displayGroupHeader}>
+                    <Ionicons name="options-outline" size={15} color={palette.primary} />
+                    <Text style={[modalStyles.displayGroupTitle, { color: palette.text, fontFamily: subtitleFont }]}>
+                      General
+                    </Text>
+                  </View>
+                  <Text style={[modalStyles.contentSubNotice, { color: palette.textSub, marginBottom: 8 }]}>
+                    Variables de nutrientes y registro visibles en la aplicación:
                   </Text>
 
                   <WidgetToggleRow
-                    icon="nutrition-outline"
+                    icon="flash-outline"
                     iconColor={palette.primary}
-                    title="Nutrición y Macronutrientes"
-                    desc="Calorías consumidas hoy vs meta y desglose de Proteína, Carbos y Grasas."
-                    enabled={!!homeWidgets?.calories}
-                    onToggle={() => toggleHomeWidget('calories')}
+                    title="Proteína"
+                    desc="Visualización del desglose y barras de proteína consumida en comidas y gráficas."
+                    enabled={draftHomeWidgets?.protein !== false}
+                    onToggle={() => toggleDraftWidget('protein')}
+                    palette={palette}
+                  />
+
+                  <WidgetToggleRow
+                    icon="leaf-outline"
+                    iconColor={palette.secondary}
+                    title="Carbohidratos"
+                    desc="Visualización del desglose y barras de carbohidratos en gráficos y alimentos."
+                    enabled={draftHomeWidgets?.carbs !== false}
+                    onToggle={() => toggleDraftWidget('carbs')}
+                    palette={palette}
+                  />
+
+                  <WidgetToggleRow
+                    icon="water-outline"
+                    iconColor="#F59E0B"
+                    title="Grasas"
+                    desc="Visualización del desglose y métricas de grasas consumidas en la app."
+                    enabled={draftHomeWidgets?.fat !== false}
+                    onToggle={() => toggleDraftWidget('fat')}
                     palette={palette}
                   />
 
@@ -3747,8 +4109,39 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                     iconColor={palette.accent || palette.primary}
                     title="Azúcar"
                     desc="Activa el registro y seguimiento de gramos de azúcar en comidas y métricas nutricionales."
-                    enabled={!!homeWidgets?.sugar}
-                    onToggle={() => toggleHomeWidget('sugar')}
+                    enabled={!!draftHomeWidgets?.sugar}
+                    onToggle={() => toggleDraftWidget('sugar')}
+                    palette={palette}
+                  />
+
+                  <WidgetToggleRow
+                    icon="water-outline"
+                    iconColor="#06B6D4"
+                    title="Hidratación / Agua"
+                    desc="Muestra la barra y registro de hidratación diaria en la gráfica de comida."
+                    enabled={draftHomeWidgets?.water !== false}
+                    onToggle={() => toggleDraftWidget('water')}
+                    palette={palette}
+                  />
+
+                  {/* SUBTÍTULO HOME */}
+                  <View style={[modalStyles.displayGroupHeader, { marginTop: 18 }]}>
+                    <Ionicons name="home-outline" size={15} color={palette.secondary} />
+                    <Text style={[modalStyles.displayGroupTitle, { color: palette.text, fontFamily: subtitleFont }]}>
+                      Home
+                    </Text>
+                  </View>
+                  <Text style={[modalStyles.contentSubNotice, { color: palette.textSub, marginBottom: 8 }]}>
+                    Módulos y tarjetas visibles en la pantalla principal:
+                  </Text>
+
+                  <WidgetToggleRow
+                    icon="nutrition-outline"
+                    iconColor={palette.primary}
+                    title="Nutrición y Macronutrientes"
+                    desc="Calorías consumidas hoy vs meta y desglose en la pantalla principal."
+                    enabled={!!draftHomeWidgets?.calories}
+                    onToggle={() => toggleDraftWidget('calories')}
                     palette={palette}
                   />
 
@@ -3757,8 +4150,8 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                     iconColor={palette.secondary}
                     title="Entrenamiento del Día"
                     desc="Número de ejercicios registrados y total de series completadas hoy."
-                    enabled={!!homeWidgets?.workout}
-                    onToggle={() => toggleHomeWidget('workout')}
+                    enabled={!!draftHomeWidgets?.workout}
+                    onToggle={() => toggleDraftWidget('workout')}
                     palette={palette}
                   />
 
@@ -3767,8 +4160,8 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                     iconColor={palette.primary}
                     title="Suplementación Diaria"
                     desc="Lista de suplementos del día y tomas completadas."
-                    enabled={!!homeWidgets?.supplements}
-                    onToggle={() => toggleHomeWidget('supplements')}
+                    enabled={!!draftHomeWidgets?.supplements}
+                    onToggle={() => toggleDraftWidget('supplements')}
                     palette={palette}
                   />
 
@@ -3777,8 +4170,8 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                     iconColor={palette.secondary}
                     title="Biomarcadores de Salud"
                     desc="Últimos registros de Presión Arterial, Glucosa y semáforo clínico."
-                    enabled={!!homeWidgets?.health}
-                    onToggle={() => toggleHomeWidget('health')}
+                    enabled={!!draftHomeWidgets?.health}
+                    onToggle={() => toggleDraftWidget('health')}
                     palette={palette}
                   />
 
@@ -3787,8 +4180,8 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                     iconColor={palette.primary}
                     title="Peso y Medidas Corporales"
                     desc="Último peso registrado en báscula y control antropométrico."
-                    enabled={!!homeWidgets?.body}
-                    onToggle={() => toggleHomeWidget('body')}
+                    enabled={!!draftHomeWidgets?.body}
+                    onToggle={() => toggleDraftWidget('body')}
                     palette={palette}
                   />
                 </View>
@@ -3849,20 +4242,55 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                   <Text style={[modalStyles.formLabel, { color: palette.textSub, marginTop: 8 }]}>
                     Nickname / Usuario
                   </Text>
-                  <TextInput
-                    style={[
-                      modalStyles.formInput,
-                      {
-                        backgroundColor: palette.bg,
-                        color: palette.text,
-                        borderColor: palette.border,
-                      },
-                    ]}
-                    value={editNick}
-                    onChangeText={setEditNick}
-                    onBlur={handleSaveProfile}
-                    autoCapitalize="none"
-                  />
+                  <View style={{ position: 'relative' }}>
+                    <TextInput
+                      style={[
+                        modalStyles.formInput,
+                        {
+                          backgroundColor: palette.bg,
+                          color: palette.text,
+                          borderColor:
+                            nickAvailable === false
+                              ? '#EF4444'
+                              : nickAvailable === true && editNick.trim().replace(/^@+/, '').toLowerCase() !== (userProfile?.nickname || '').trim().replace(/^@+/, '').toLowerCase()
+                              ? '#10B981'
+                              : palette.border,
+                          marginBottom: nickMessage ? 4 : 12,
+                          paddingRight: 36,
+                        },
+                      ]}
+                      value={editNick}
+                      onChangeText={setEditNick}
+                      onBlur={handleSaveProfile}
+                      autoCapitalize="none"
+                      placeholder="Tu nickname"
+                      placeholderTextColor={palette.textSub}
+                    />
+                    {nickChecking ? (
+                      <View style={{ position: 'absolute', right: 12, top: 12 }}>
+                        <ActivityIndicator size="small" color={palette.primary} />
+                      </View>
+                    ) : null}
+                  </View>
+
+                  {nickMessage ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 10, marginLeft: 2 }}>
+                      <Ionicons
+                        name={nickChecking ? 'time-outline' : nickAvailable ? 'checkmark-circle' : 'close-circle'}
+                        size={13}
+                        color={nickChecking ? palette.primary : nickAvailable ? '#10B981' : '#EF4444'}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '600',
+                          color: nickChecking ? palette.primary : nickAvailable ? '#10B981' : '#EF4444',
+                        }}
+                      >
+                        {nickChecking ? 'Verificando disponibilidad...' : nickMessage}
+                      </Text>
+                    </View>
+                  ) : null}
 
                   <Text style={[modalStyles.formLabel, { color: palette.textSub, marginTop: 8 }]}>
                     Altura (cm)
@@ -4148,16 +4576,19 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
             </View>
           </ScrollView>
 
-          {/* Botón inferior para cerrar */}
+          {/* Botón inferior para guardar */}
           <View style={[modalStyles.modalFooter, { borderTopColor: palette.border }]}>
             <Pressable
               style={[modalStyles.doneBtn, { backgroundColor: palette.primary }]}
               onPress={() => {
                 handleSaveProfile();
+                setActivePalette(draftPaletteId);
+                setTypography(draftTypography);
+                setHomeWidgets(draftHomeWidgets);
                 onClose();
               }}
             >
-              <Text style={modalStyles.doneBtnText}>Guardar y Listo</Text>
+              <Text style={modalStyles.doneBtnText}>Guardar Cambios</Text>
             </Pressable>
           </View>
         </View>
@@ -5784,6 +6215,23 @@ const modalStyles = StyleSheet.create({
     lineHeight: 14,
   },
 
+  displayGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: 'rgba(150, 150, 150, 0.08)',
+    marginBottom: 6,
+  },
+  displayGroupTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+
   // Footer modal
   modalFooter: {
     paddingHorizontal: 16,
@@ -6214,6 +6662,7 @@ export const PRESET_AVATARS = [
 
 export function formatGoalDate(dateStr: string): string {
   if (!dateStr) return '';
+  if (dateStr.startsWith('2099') || dateStr === '2099-12-31') return 'Siempre';
   const parts = dateStr.split('-');
   if (parts.length !== 3) return dateStr;
   const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -6223,6 +6672,7 @@ export function formatGoalDate(dateStr: string): string {
 
 export function getGoalDaysRemaining(targetDateStr: string): { days: number; text: string; isPast: boolean } {
   if (!targetDateStr) return { days: 0, text: '', isPast: false };
+  if (targetDateStr.startsWith('2099') || targetDateStr === '2099-12-31') return { days: 9999, text: 'Meta permanente diaria', isPast: false };
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const target = new Date(targetDateStr + 'T00:00:00');
@@ -6234,6 +6684,12 @@ export function getGoalDaysRemaining(targetDateStr: string): { days: number; tex
 }
 
 export function calculateGoalProgress(goal: UserGoal): number {
+  if (goal.type === 'water') {
+    const cur = Number(goal.currentValue || 0);
+    const target = Number(goal.targetValue || 2.5);
+    if (target <= 0) return 0;
+    return Math.min(100, Math.round((cur / target) * 100));
+  }
   const cur = Number(goal.currentValue);
   const start = Number(goal.startValue);
   const target = Number(goal.targetValue);
@@ -6267,6 +6723,7 @@ export function getGoalCategoryIcon(type: GoalType): string {
     case 'pr': return '🏋️';
     case 'muscle': return '📏';
     case 'calories': return '🔥';
+    case 'water': return '💧';
     default: return '🎯';
   }
 }
@@ -6278,6 +6735,7 @@ export function getGoalCategoryLabel(type: GoalType): string {
     case 'pr': return 'Récord / PR';
     case 'muscle': return 'Tamaño Muscular';
     case 'calories': return 'Calorías Diarias';
+    case 'water': return 'Hidratación / Agua';
     default: return 'Objetivo Personal';
   }
 }
@@ -6328,6 +6786,14 @@ function AvatarZoomModal({
   // Thumbnail size: itemCardWidth - 6px card padding (3px on each side)
   const thumbSize = Math.max(48, itemCardWidth - 6);
 
+  const [pendingAvatarUri, setPendingAvatarUri] = useState<string>(userProfile?.avatarUri || '');
+
+  useEffect(() => {
+    if (visible) {
+      setPendingAvatarUri(userProfile?.avatarUri || '');
+    }
+  }, [visible, userProfile?.avatarUri]);
+
   const handlePickCamera = async () => {
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -6345,7 +6811,7 @@ function AvatarZoomModal({
         quality: 0.85,
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
-        onUpdateAvatar(res.assets[0].uri);
+        setPendingAvatarUri(res.assets[0].uri);
       }
     } catch {
       Alert.alert('Error', 'No se pudo abrir la cámara.');
@@ -6369,13 +6835,17 @@ function AvatarZoomModal({
         quality: 0.85,
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
-        onUpdateAvatar(res.assets[0].uri);
+        setPendingAvatarUri(res.assets[0].uri);
       }
     } catch {
       Alert.alert('Error', 'No se pudo abrir la galería.');
     }
   };
 
+  const handleSaveAvatar = () => {
+    onUpdateAvatar(pendingAvatarUri);
+    onClose();
+  };
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -6402,9 +6872,9 @@ function AvatarZoomModal({
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
             {/* BANNER A TODO LO ANCHO DEL POPUP (NO CIRCULAR) */}
             <View style={avatarStyles.fullWidthBanner}>
-              {resolveAvatarSource(userProfile?.avatarUri) ? (
+              {resolveAvatarSource(pendingAvatarUri) ? (
                 <Image
-                  source={resolveAvatarSource(userProfile?.avatarUri)!}
+                  source={resolveAvatarSource(pendingAvatarUri)!}
                   style={avatarStyles.bannerImage}
                   resizeMode="cover"
                   fadeDuration={0}
@@ -6459,10 +6929,10 @@ function AvatarZoomModal({
               </TouchableOpacity>
             </View>
 
-            {userProfile?.avatarUri ? (
+            {pendingAvatarUri ? (
               <TouchableOpacity
                 activeOpacity={0.8}
-                onPress={() => onUpdateAvatar('')}
+                onPress={() => setPendingAvatarUri('')}
                 style={avatarStyles.removeBtn}
               >
                 <Ionicons name="trash-outline" size={14} color="#EF4444" />
@@ -6491,15 +6961,15 @@ function AvatarZoomModal({
                 {PRESET_AVATARS.map((preset) => {
                   const presetUri = preset.asset ? Image.resolveAssetSource(preset.asset)?.uri : (preset as any).uri;
                   const isSelected =
-                    userProfile?.avatarUri === preset.id ||
-                    userProfile?.avatarUri === presetUri ||
-                    (userProfile?.avatarUri && userProfile.avatarUri.includes(preset.id));
+                    pendingAvatarUri === preset.id ||
+                    pendingAvatarUri === presetUri ||
+                    (pendingAvatarUri && pendingAvatarUri.includes(preset.id));
                   return (
                     <TouchableOpacity
                       key={preset.id}
                       activeOpacity={0.8}
                       onPress={() => {
-                        onUpdateAvatar(preset.id);
+                        setPendingAvatarUri(preset.id);
                       }}
                       style={[
                         avatarStyles.presetItemCard,
@@ -6550,14 +7020,15 @@ function AvatarZoomModal({
               </View>
             </View>
 
-            {/* Botón Listo */}
+            {/* Botón Guardar Foto de Perfil */}
             <TouchableOpacity
               activeOpacity={0.85}
-              onPress={onClose}
-              style={[avatarStyles.doneBtn, { backgroundColor: c1 }]}
+              onPress={handleSaveAvatar}
+              style={[avatarStyles.doneBtn, { backgroundColor: c1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
             >
+              <Ionicons name="checkmark-circle" size={19} color="#FFFFFF" style={{ marginRight: 6 }} />
               <Text style={[avatarStyles.doneBtnText, { fontFamily: subtitleFont }]}>
-                Guardar Foto y Salir
+                Guardar Foto de Perfil
               </Text>
             </TouchableOpacity>
           </ScrollView>
@@ -6600,10 +7071,10 @@ const avatarStyles = StyleSheet.create({
     padding: 4,
   },
 
-  // Banner a todo el ancho (no circular)
+  // Banner a todo el ancho (no circular, proporción 1:1 cuadrada)
   fullWidthBanner: {
     width: '100%',
-    height: 240,
+    aspectRatio: 1,
     borderRadius: 18,
     overflow: 'hidden',
     position: 'relative',
@@ -6910,6 +7381,46 @@ function GoalsModal({
 }) {
   const [activeTab, setActiveTab] = useState<'active' | 'completed' | 'new'>('active');
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
+  const waterLogs = useStore((s) => s.waterLogs) || {};
+
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+
+  const scrollStartYRef = useRef(0);
+  const scrollOffsetYRef = useRef(0);
+
+  // Sincronizar estado de modal abierto para desactivar navegación entre pestañas en App.tsx
+  useEffect(() => {
+    if (visible) {
+      useStore.getState().setModalOpen(true);
+    } else {
+      useStore.getState().setModalOpen(false);
+    }
+    return () => {
+      useStore.getState().setModalOpen(false);
+    };
+  }, [visible]);
+
+  // Gestor táctil en la cabecera para cerrar y volver al home en "+ Nueva"
+  const headerPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gestureState) => {
+        if (activeTabRef.current === 'new') {
+          return Math.abs(gestureState.dy) > 15;
+        }
+        return false;
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        if (activeTabRef.current === 'new') {
+          if (gestureState.dy > 30 || gestureState.vy > 0.25 || gestureState.dy < -30) {
+            useStore.getState().setModalOpen(false);
+            onClose();
+          }
+        }
+      },
+    })
+  ).current;
 
   // Campos del formulario
   const [goalType, setGoalType] = useState<GoalType>('weight');
@@ -7091,6 +7602,16 @@ function GoalsModal({
     if (type === 'calories') {
       setSelectedVariableKey('calories');
       recalculateCalories(calHeight, calAge, calWeight, calGender, calActivity, calTargetMode);
+    } else if (type === 'water') {
+      setSelectedVariableKey('water');
+      const todayStr = dateKey(new Date());
+      const currentTodayMl = (waterLogs && waterLogs[todayStr]) || 0;
+      setStartVal('0');
+      setCurrentVal(String(currentTodayMl >= 1000 ? (currentTodayMl / 1000).toFixed(1) : currentTodayMl));
+      setTargetVal('2.5');
+      setUnit('L');
+      setGoalTitle('Consumo diario de 2.5 L de agua');
+      setAutoFilledNotice('✓ Meta diaria de hidratación: monitorea tu consumo de agua en L o mL.');
     } else if (type === 'weight') {
       setSelectedVariableKey('weight');
       const dates = Object.keys(weightLogs || {}).sort();
@@ -7285,8 +7806,8 @@ function GoalsModal({
       return;
     }
 
-    const sNum = startVal ? parseFloat(startVal.replace(',', '.')) : undefined;
-    const cNum = currentVal ? parseFloat(currentVal.replace(',', '.')) : sNum;
+    const sNum = startVal ? parseFloat(startVal.replace(',', '.')) : (goalType === 'water' ? 0 : undefined);
+    const cNum = currentVal ? parseFloat(currentVal.replace(',', '.')) : (goalType === 'water' ? 0 : sNum);
     const tNum = targetVal ? parseFloat(targetVal.replace(',', '.')) : undefined;
 
     let calMetadata: any = undefined;
@@ -7381,8 +7902,8 @@ function GoalsModal({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={goalModalStyles.overlay}>
         <View style={[goalModalStyles.sheet, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
-          {/* Header */}
-          <View style={goalModalStyles.headerRow}>
+          {/* Header con gestor para cerrar deslizando en '+ Nueva' */}
+          <View style={goalModalStyles.headerRow} {...headerPanResponder.panHandlers}>
             <View>
               <Text style={[goalModalStyles.headerTitle, { color: palette.text, fontFamily: titleFont }]}>
                 Metas & Objetivos
@@ -7454,7 +7975,36 @@ function GoalsModal({
           </View>
 
           {/* Contenido según la pestaña */}
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: 30 }}
+            scrollEventThrottle={16}
+            onTouchStart={(e) => {
+              scrollStartYRef.current = e.nativeEvent.pageY;
+            }}
+            onScroll={(e) => {
+              scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
+            }}
+            onTouchEnd={(e) => {
+              if (activeTab === 'new' && scrollOffsetYRef.current <= 3) {
+                const deltaY = e.nativeEvent.pageY - scrollStartYRef.current;
+                // Al tirar hacia abajo / deslizar arriba para volver al home
+                if (deltaY > 40) {
+                  onClose();
+                }
+              }
+            }}
+            onScrollEndDrag={(e) => {
+              if (activeTab === 'new') {
+                const offsetY = e.nativeEvent.contentOffset.y;
+                const velocityY = e.nativeEvent.velocity?.y || 0;
+                // Al deslizar hacia arriba/tirar hacia abajo para volver al home
+                if (offsetY < -20 || (offsetY <= 0 && velocityY < -0.2)) {
+                  onClose();
+                }
+              }
+            }}
+          >
             {activeTab === 'new' ? (
               /* FORMULARIO CREAR / EDITAR META CON SELECTOR DE VARIABLE Y AUTOLLENADO */
               <View style={goalModalStyles.formWrap}>
@@ -7510,6 +8060,7 @@ function GoalsModal({
                 <View style={goalModalStyles.typeSelectorRow}>
                   {[
                     { key: 'calories', label: 'Calorías', icon: 'flame-outline' },
+                    { key: 'water', label: 'Agua', icon: 'water-outline' },
                     { key: 'weight', label: 'Peso', icon: 'scale-outline' },
                     { key: 'body_fat', label: '% Grasa', icon: 'trending-down-outline' },
                     { key: 'pr', label: 'Récord / PR', icon: 'barbell-outline' },
@@ -7880,96 +8431,170 @@ function GoalsModal({
                   ]}
                 />
 
-                {/* Valores Numéricos (Inicio, Actual, Objetivo) autollenados */}
-                <View style={goalModalStyles.valuesGrid}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
-                      Valor Inicio
-                    </Text>
-                    <TextInput
-                      value={startVal}
-                      onChangeText={setStartVal}
-                      placeholder="Ej. 70"
-                      placeholderTextColor={palette.textSub}
-                      keyboardType="numeric"
-                      style={[
-                        goalModalStyles.numInput,
-                        {
-                          color: palette.text,
-                          backgroundColor: palette.bg,
-                          borderColor: palette.border,
-                          fontFamily: dataFont,
-                        },
-                      ]}
-                    />
-                  </View>
+                {/* Valores Numéricos autollenados: Agua solo Meta Objetivo + Dropdown L/mL */}
+                {goalType === 'water' ? (
+                  <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-end', marginBottom: 6 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                        Meta Objetivo Diaria de Agua
+                      </Text>
+                      <TextInput
+                        value={targetVal}
+                        onChangeText={setTargetVal}
+                        placeholder={unit.toLowerCase() === 'ml' ? 'Ej. 2500' : 'Ej. 2.5'}
+                        placeholderTextColor={palette.textSub}
+                        keyboardType="numeric"
+                        style={[
+                          goalModalStyles.numInput,
+                          {
+                            color: '#06B6D4',
+                            backgroundColor: palette.bg,
+                            borderColor: '#06B6D4',
+                            borderWidth: 1.5,
+                            fontFamily: dataFont,
+                          },
+                        ]}
+                      />
+                    </View>
 
-                  <View style={{ flex: 1 }}>
-                    <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
-                      Valor Actual
-                    </Text>
-                    <TextInput
-                      value={currentVal}
-                      onChangeText={setCurrentVal}
-                      placeholder="Ej. 74"
-                      placeholderTextColor={palette.textSub}
-                      keyboardType="numeric"
-                      style={[
-                        goalModalStyles.numInput,
-                        {
-                          color: palette.text,
-                          backgroundColor: palette.bg,
-                          borderColor: palette.border,
-                          fontFamily: dataFont,
-                        },
-                      ]}
-                    />
+                    {/* Selector Dropdown de Unidad: L o mL */}
+                    <View style={{ width: 110 }}>
+                      <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                        Unidad
+                      </Text>
+                      <View style={{ flexDirection: 'row', backgroundColor: palette.bg, borderRadius: 10, borderWidth: 1, borderColor: palette.border, padding: 2 }}>
+                        {(['L', 'mL'] as const).map((u) => {
+                          const active = unit.toLowerCase() === u.toLowerCase();
+                          return (
+                            <TouchableOpacity
+                              key={u}
+                              activeOpacity={0.8}
+                              onPress={() => {
+                                if (u === 'mL' && unit.toLowerCase() !== 'ml') {
+                                  const num = parseFloat(targetVal) || 2.5;
+                                  setTargetVal(String(num <= 10 ? Math.round(num * 1000) : num));
+                                  setUnit('mL');
+                                  setGoalTitle(`Consumo diario de ${num <= 10 ? Math.round(num * 1000) : num} mL de agua`);
+                                } else if (u === 'L' && unit.toLowerCase() === 'ml') {
+                                  const num = parseFloat(targetVal) || 2500;
+                                  setTargetVal(String(num >= 50 ? (num / 1000).toFixed(1) : num));
+                                  setUnit('L');
+                                  setGoalTitle(`Consumo diario de ${num >= 50 ? (num / 1000).toFixed(1) : num} L de agua`);
+                                }
+                              }}
+                              style={[
+                                {
+                                  flex: 1,
+                                  paddingVertical: 9,
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  borderRadius: 8,
+                                },
+                                active
+                                  ? { backgroundColor: '#06B6D4' }
+                                  : { backgroundColor: 'transparent' },
+                              ]}
+                            >
+                              <Text style={{ fontSize: 13, fontWeight: '800', color: active ? '#FFFFFF' : palette.text }}>
+                                {u}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
                   </View>
+                ) : (
+                  <View style={goalModalStyles.valuesGrid}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                        Valor Inicio
+                      </Text>
+                      <TextInput
+                        value={startVal}
+                        onChangeText={setStartVal}
+                        placeholder="Ej. 70"
+                        placeholderTextColor={palette.textSub}
+                        keyboardType="numeric"
+                        style={[
+                          goalModalStyles.numInput,
+                          {
+                            color: palette.text,
+                            backgroundColor: palette.bg,
+                            borderColor: palette.border,
+                            fontFamily: dataFont,
+                          },
+                        ]}
+                      />
+                    </View>
 
-                  <View style={{ flex: 1 }}>
-                    <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
-                      Meta Objetivo
-                    </Text>
-                    <TextInput
-                      value={targetVal}
-                      onChangeText={setTargetVal}
-                      placeholder="Ej. 80"
-                      placeholderTextColor={palette.textSub}
-                      keyboardType="numeric"
-                      style={[
-                        goalModalStyles.numInput,
-                        {
-                          color: c1,
-                          backgroundColor: palette.bg,
-                          borderColor: c1,
-                          borderWidth: 1.5,
-                          fontFamily: dataFont,
-                        },
-                      ]}
-                    />
-                  </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                        Valor Actual
+                      </Text>
+                      <TextInput
+                        value={currentVal}
+                        onChangeText={setCurrentVal}
+                        placeholder="Ej. 74"
+                        placeholderTextColor={palette.textSub}
+                        keyboardType="numeric"
+                        style={[
+                          goalModalStyles.numInput,
+                          {
+                            color: palette.text,
+                            backgroundColor: palette.bg,
+                            borderColor: palette.border,
+                            fontFamily: dataFont,
+                          },
+                        ]}
+                      />
+                    </View>
 
-                  <View style={{ width: 62 }}>
-                    <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
-                      Unidad
-                    </Text>
-                    <TextInput
-                      value={unit}
-                      onChangeText={setUnit}
-                      placeholder="kg"
-                      placeholderTextColor={palette.textSub}
-                      style={[
-                        goalModalStyles.numInput,
-                        {
-                          color: palette.text,
-                          backgroundColor: palette.bg,
-                          borderColor: palette.border,
-                          fontFamily: dataFont,
-                        },
-                      ]}
-                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                        Meta Objetivo
+                      </Text>
+                      <TextInput
+                        value={targetVal}
+                        onChangeText={setTargetVal}
+                        placeholder="Ej. 80"
+                        placeholderTextColor={palette.textSub}
+                        keyboardType="numeric"
+                        style={[
+                          goalModalStyles.numInput,
+                          {
+                            color: c1,
+                            backgroundColor: palette.bg,
+                            borderColor: c1,
+                            borderWidth: 1.5,
+                            fontFamily: dataFont,
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    <View style={{ width: 62 }}>
+                      <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont }]}>
+                        Unidad
+                      </Text>
+                      <TextInput
+                        value={unit}
+                        onChangeText={setUnit}
+                        placeholder="kg"
+                        placeholderTextColor={palette.textSub}
+                        style={[
+                          goalModalStyles.numInput,
+                          {
+                            color: palette.text,
+                            backgroundColor: palette.bg,
+                            borderColor: palette.border,
+                            fontFamily: dataFont,
+                          },
+                        ]}
+                      />
+                    </View>
                   </View>
-                </View>
+                )}
 
                 {/* Botón moderno de Calendario para escoger la fecha objetivo */}
                 <Text style={[goalModalStyles.fieldLabel, { color: palette.textSub, fontFamily: subtitleFont, marginTop: 14 }]}>
@@ -8012,7 +8637,7 @@ function GoalsModal({
                 {/* Atajos de Fecha */}
                 <View style={goalModalStyles.quickDateRow}>
                   {[
-                    { label: '14 de Feb (San Valentín)', val: '2026-02-14' },
+                    { label: 'Siempre', val: '2099-12-31' },
                     { label: '1 Mes', val: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0] },
                     { label: '3 Meses', val: new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0] },
                     { label: 'Fin de Año', val: '2026-12-31' },
@@ -8078,7 +8703,19 @@ function GoalsModal({
               /* LISTADO DE METAS ACTIVAS O CUMPLIDAS */
               <View style={goalModalStyles.listWrap}>
                 {(activeTab === 'active' ? activeGoals : completedGoals).length > 0 ? (
-                  (activeTab === 'active' ? activeGoals : completedGoals).map((goal) => {
+                  (activeTab === 'active' ? activeGoals : completedGoals).map((rawGoal) => {
+                    const todayStr = dateKey(new Date());
+                    const todayWater = (waterLogs && waterLogs[todayStr]) || 0;
+                    const curWaterVal =
+                      rawGoal.type === 'water'
+                        ? (rawGoal.unit || 'L').toLowerCase() === 'ml'
+                          ? todayWater
+                          : Number((todayWater / 1000).toFixed(2))
+                        : rawGoal.currentValue;
+                    const goal =
+                      rawGoal.type === 'water'
+                        ? { ...rawGoal, currentValue: curWaterVal }
+                        : rawGoal;
                     const progress = calculateGoalProgress(goal);
                     const remaining = getGoalDaysRemaining(goal.targetDate);
 
@@ -8176,6 +8813,18 @@ function GoalsModal({
                                   Mínimo: {goal.targetValue !== undefined ? Number(goal.targetValue).toLocaleString() : '--'} kcal
                                 </Text>
                               </>
+                            ) : goal.type === 'water' ? (
+                              <>
+                                <Text style={[goalModalStyles.progressValueText, { color: palette.textSub, fontFamily: dataFont }]}>
+                                  Inicio: 0 {goal.unit || 'L'}
+                                </Text>
+                                <Text style={[goalModalStyles.progressValueText, { color: '#06B6D4', fontWeight: '800', fontFamily: dataFont }]}>
+                                  Hoy: {goal.currentValue !== undefined ? goal.currentValue : '--'} {goal.unit || 'L'}
+                                </Text>
+                                <Text style={[goalModalStyles.progressValueText, { color: palette.textSub, fontFamily: dataFont }]}>
+                                  Meta: {goal.targetValue !== undefined ? goal.targetValue : '--'} {goal.unit || 'L'}
+                                </Text>
+                              </>
                             ) : (
                               <>
                                 <Text style={[goalModalStyles.progressValueText, { color: palette.textSub, fontFamily: dataFont }]}>
@@ -8197,16 +8846,28 @@ function GoalsModal({
                                 goalModalStyles.progressFill,
                                 {
                                   width: `${progress}%`,
-                                  backgroundColor: goal.completed ? c1 : goal.type === 'calories' ? (progress >= 100 ? '#10B981' : '#F59E0B') : c2,
+                                  backgroundColor: goal.completed
+                                    ? c1
+                                    : goal.type === 'calories'
+                                    ? progress >= 100
+                                      ? '#10B981'
+                                      : '#F59E0B'
+                                    : goal.type === 'water'
+                                    ? progress >= 100
+                                      ? '#10B981'
+                                      : '#06B6D4'
+                                    : c2,
                                 },
                               ]}
                             />
                           </View>
 
                           <View style={goalModalStyles.progressPercentRow}>
-                            <Text style={[goalModalStyles.progressPercentText, { color: goal.completed ? c1 : goal.type === 'calories' && progress >= 100 ? '#10B981' : palette.text, fontFamily: dataFont }]}>
+                            <Text style={[goalModalStyles.progressPercentText, { color: goal.completed ? c1 : (goal.type === 'calories' || goal.type === 'water') && progress >= 100 ? '#10B981' : palette.text, fontFamily: dataFont }]}>
                               {goal.type === 'calories'
                                 ? `${progress}% del mínimo diario alcanzado hoy ${progress >= 100 ? '🔥 ¡Mínimo cumplido!' : ''}`
+                                : goal.type === 'water'
+                                ? `${progress}% de la meta diaria de agua ${progress >= 100 ? '💧 ¡Meta cumplida!' : ''}`
                                 : `${progress}% ${goal.completed ? '¡Cumplida! 🏆' : 'completado'}`}
                             </Text>
                           </View>

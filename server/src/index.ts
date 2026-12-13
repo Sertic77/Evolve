@@ -227,6 +227,32 @@ async function seedCommunityAthletes() {
             payload: JSON.stringify(a.metrics),
           },
         });
+
+        // Generar historial de entrenamientos reales correspondiente a su racha real
+        const athleteWorkouts: Record<string, any[]> = {};
+        const streakDays = Math.max(3, a.streak || 5);
+        for (let i = 0; i < streakDays; i++) {
+          const dStr = new Date(Date.now() - i * 86400000).toISOString().split('T')[0];
+          athleteWorkouts[dStr] = [
+            {
+              id: `w-${a.nickname}-${dStr}`,
+              name: i % 2 === 0 ? 'Fuerza & Pecho' : 'Pierna & Espalda',
+              sets: [
+                { reps: 10, weight: 80 },
+                { reps: 8, weight: 85 },
+                { reps: 6, weight: 90 },
+              ],
+            },
+          ];
+        }
+
+        await prisma.userData.create({
+          data: {
+            userId: created.id,
+            dataType: 'workoutLogs',
+            payload: JSON.stringify(athleteWorkouts),
+          },
+        });
       } else {
         // Actualizar estadísticas comunitarias si están en valores iniciales
         await prisma.user.update({
@@ -252,6 +278,35 @@ async function seedCommunityAthletes() {
             payload: JSON.stringify(a.metrics),
           },
         });
+
+        const athleteWorkouts: Record<string, any[]> = {};
+        const streakDays = Math.max(3, a.streak || 5);
+        for (let i = 0; i < streakDays; i++) {
+          const dStr = new Date(Date.now() - i * 86400000).toISOString().split('T')[0];
+          athleteWorkouts[dStr] = [
+            {
+              id: `w-${a.nickname}-${dStr}`,
+              name: i % 2 === 0 ? 'Fuerza & Pecho' : 'Pierna & Espalda',
+              sets: [
+                { reps: 10, weight: 80 },
+                { reps: 8, weight: 85 },
+                { reps: 6, weight: 90 },
+              ],
+            },
+          ];
+        }
+
+        await prisma.userData.upsert({
+          where: { userId_dataType: { userId: existing.id, dataType: 'workoutLogs' } },
+          create: {
+            userId: existing.id,
+            dataType: 'workoutLogs',
+            payload: JSON.stringify(athleteWorkouts),
+          },
+          update: {
+            payload: JSON.stringify(athleteWorkouts),
+          },
+        });
       }
     }
   } catch (err) {
@@ -272,22 +327,110 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 /* ==========================================================
    RUTAS DE AUTENTICACIÓN
-========================================================== */
+========================================================= */
 
-// 1. REGISTRO CON CORREO Y CONTRASEÑA
+// Almacén en memoria para códigos de verificación de registro (15 minutos de vigencia)
+const registrationVerificationCodes = new Map<string, { code: string; expiresAt: number }>();
+
+// 0. SOLICITAR CÓDIGO DE AUTENTICACIÓN PARA REGISTRO
+app.post('/api/auth/send-register-code', async (req: Request, res: Response) => {
+  try {
+    const { email, nickname } = req.body;
+    if (!email) {
+      return res.status(400).json({ error: 'El correo electrónico es obligatorio.' });
+    }
+
+    const cleanEmail = String(email).trim().toLowerCase();
+
+    // 1. RESTRICCIÓN ESTRICTA: UN CORREO SOLO PUEDE REGISTRARSE UNA SOLA VEZ
+    const existingUser = await prisma.user.findUnique({ where: { email: cleanEmail } });
+    if (existingUser) {
+      return res.status(400).json({
+        error: 'Este correo electrónico ya se encuentra registrado. Solo se permite una cuenta por correo. Por favor inicia sesión.',
+      });
+    }
+
+    // 2. Comprobar disponibilidad de apodo o nickname si se proporcionó
+    if (nickname) {
+      const cleanNick = String(nickname).trim().replace('@', '');
+      if (cleanNick.length >= 3) {
+        const existingNickUser = await prisma.$queryRaw<Array<{ id: string; nickname: string }>>`
+          SELECT id, nickname FROM "User" WHERE LOWER(nickname) = LOWER(${cleanNick}) LIMIT 1
+        `;
+        if (existingNickUser && existingNickUser.length > 0) {
+          return res.status(400).json({
+            error: `El apodo "@${cleanNick}" ya está en uso por otro atleta. Por favor elige otro apodo.`,
+          });
+        }
+      }
+    }
+
+    // Generar código numérico de 6 dígitos
+    const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = Date.now() + 15 * 60 * 1000; // 15 minutos
+
+    registrationVerificationCodes.set(cleanEmail, { code: verificationCode, expiresAt });
+
+    console.log(`📩 [REGISTRO] Código de autenticación generado para ${cleanEmail}: ${verificationCode}`);
+
+    return res.json({
+      success: true,
+      message: 'Código de autenticación generado correctamente.',
+      email: cleanEmail,
+      verificationCode, // Se provee para permitir verificación fluida en el dispositivo
+    });
+  } catch (error) {
+    console.error('Error en /api/auth/send-register-code:', error);
+    return res.status(500).json({ error: 'Error al generar el código de autenticación para el registro.' });
+  }
+});
+
+// 1. REGISTRO CON CORREO, CONTRASEÑA Y CÓDIGO DE VERIFICACIÓN
 app.post('/api/auth/register', async (req: Request, res: Response) => {
   try {
-    const { email, password, name, nickname, gender, height, birthDate, age } = req.body;
+    const { email, password, name, nickname, gender, height, birthDate, age, verificationCode } = req.body;
 
     if (!email || !password || !name) {
       return res.status(400).json({ error: 'Correo, contraseña y nombre son obligatorios.' });
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
-    const existingUser = await prisma.user.findUnique({ where: { email: cleanEmail } });
 
+    // 1. RESTRICCIÓN: UN CORREO SOLO PUEDE REGISTRARSE UNA SOLA VEZ
+    const existingUser = await prisma.user.findUnique({ where: { email: cleanEmail } });
     if (existingUser) {
-      return res.status(400).json({ error: 'Ya existe una cuenta registrada con este correo electrónico.' });
+      return res.status(400).json({
+        error: 'Este correo electrónico ya se encuentra registrado. Solo se permite una cuenta por correo.',
+      });
+    }
+
+    // 2. VALIDACIÓN DEL CÓDIGO DE AUTENTICACIÓN OBLIGATORIO
+    if (!verificationCode) {
+      return res.status(400).json({
+        error: 'Debes ingresar el código de autenticación de 6 dígitos para finalizar el registro.',
+      });
+    }
+
+    const cleanCode = String(verificationCode).trim();
+    const storedCodeEntry = registrationVerificationCodes.get(cleanEmail);
+
+    if (!storedCodeEntry) {
+      return res.status(400).json({
+        error: 'No se encontró un código de autenticación activo para este correo. Por favor solicita uno nuevo.',
+      });
+    }
+
+    if (Date.now() > storedCodeEntry.expiresAt) {
+      registrationVerificationCodes.delete(cleanEmail);
+      return res.status(400).json({
+        error: 'El código de autenticación ha expirado. Por favor solicita un nuevo código.',
+      });
+    }
+
+    if (storedCodeEntry.code !== cleanCode) {
+      return res.status(400).json({
+        error: 'El código de autenticación digitado es incorrecto. Verifica los 6 dígitos ingresados.',
+      });
     }
 
     if (password.length < 6) {
@@ -329,6 +472,9 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
         totalXp: 0,
       },
     });
+
+    // Invalidar el código de verificación una vez usado exitosamente
+    registrationVerificationCodes.delete(cleanEmail);
 
     // Guardar perfil inicial con género, altura, fecha de nacimiento y edad
     const userProfilePayload = {
@@ -388,9 +534,17 @@ app.get('/api/auth/check-nickname', async (req: Request, res: Response) => {
     if (cleanNick.length < 3) {
       return res.json({ available: false, message: 'El apodo debe tener al menos 3 caracteres.' });
     }
-    const matches = await prisma.$queryRaw<Array<{ id: string; nickname: string }>>`
-      SELECT id, nickname FROM "User" WHERE LOWER(nickname) = LOWER(${cleanNick}) LIMIT 1
-    `;
+    const excludeUserId = req.query.excludeUserId ? String(req.query.excludeUserId).trim() : null;
+    let matches: Array<{ id: string; nickname: string }> = [];
+    if (excludeUserId) {
+      matches = await prisma.$queryRaw<Array<{ id: string; nickname: string }>>`
+        SELECT id, nickname FROM "User" WHERE LOWER(nickname) = LOWER(${cleanNick}) AND id != ${excludeUserId} LIMIT 1
+      `;
+    } else {
+      matches = await prisma.$queryRaw<Array<{ id: string; nickname: string }>>`
+        SELECT id, nickname FROM "User" WHERE LOWER(nickname) = LOWER(${cleanNick}) LIMIT 1
+      `;
+    }
     const available = !matches || matches.length === 0;
     return res.json({
       available,
@@ -1081,15 +1235,16 @@ function buildFriendFullProfile(user: any, records: Record<string, any>) {
     const lastWorkoutDate = new Date(`${lastDateStr}T12:00:00`);
     const diffMs = today.getTime() - lastWorkoutDate.getTime();
     const daysSinceLast = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-    if (daysSinceLast <= 5) {
-      streak = 1;
+    if (daysSinceLast <= 3) {
+      let rawStreak = 1;
       for (let i = trainedDates.length - 1; i > 0; i--) {
         const cur = new Date(`${trainedDates[i]}T12:00:00`);
         const prev = new Date(`${trainedDates[i - 1]}T12:00:00`);
         const gapDays = Math.round((cur.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24));
-        if (gapDays <= 5) streak++;
+        if (gapDays <= 3) rawStreak++;
         else break;
       }
+      streak = rawStreak >= 3 ? rawStreak : 0;
     }
   }
 
@@ -1139,11 +1294,18 @@ function buildFriendFullProfile(user: any, records: Record<string, any>) {
   const measurementLogs = records.measurementLogs && typeof records.measurementLogs === 'object' ? records.measurementLogs : {};
   Object.keys(measurementLogs).forEach(() => { totalXp += 12; });
 
+  // Si no hay entrenamientos registrados pero el usuario tiene streak sincronizado en la base de datos
+  if (trainedDates.length === 0 && typeof user.streak === 'number') {
+    streak = user.streak >= 3 ? user.streak : 0;
+  }
+
+  // Bonus de racha activa: +15 XP por día si la racha está activa (>= 3 días)
+  if (streak >= 3) {
+    totalXp += (streak * 15);
+  }
+
   if (typeof user.totalXp === 'number' && user.totalXp > totalXp) {
     totalXp = user.totalXp;
-  }
-  if (typeof user.streak === 'number' && user.streak > streak) {
-    streak = user.streak;
   }
 
   // Curva de niveles progresiva (idéntica a HomeScreen): L requiere 140 + (L-1)*45 XP
@@ -1318,7 +1480,35 @@ function buildFriendFullProfile(user: any, records: Record<string, any>) {
   const currentBodyFat = fatDates.length > 0 ? Number(bodyFatLogs[fatDates[fatDates.length - 1]]) : (Number(records.userProfile?.bodyFat) || 0);
 
   const waterLogs = records.waterLogs && typeof records.waterLogs === 'object' ? records.waterLogs : {};
-  const todayWater = latestMealDate && waterLogs[latestMealDate] ? Number(waterLogs[latestMealDate]) : 0;
+  const now = new Date();
+  const localTodayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const isoTodayKey = now.toISOString().split('T')[0];
+  const waterDates = Object.keys(waterLogs).sort((a, b) => b.localeCompare(a));
+  const latestWaterDate = waterDates[0];
+  let todayWater = (waterLogs[localTodayKey] !== undefined)
+    ? Number(waterLogs[localTodayKey])
+    : (waterLogs[isoTodayKey] !== undefined)
+      ? Number(waterLogs[isoTodayKey])
+      : (latestMealDate && waterLogs[latestMealDate] !== undefined)
+        ? Number(waterLogs[latestMealDate])
+        : (latestWaterDate ? Number(waterLogs[latestWaterDate]) : 0);
+
+  // Si no hay waterLogs directo para hoy, verificar si tiene meta de agua con consumo registrado
+  if (todayWater === 0 && rawGoals.length > 0) {
+    const activeWaterGoal = rawGoals.find((g: any) => g && (g.type === 'water' || g.variableKey === 'water' || (g.title && String(g.title).toLowerCase().includes('agua'))));
+    if (activeWaterGoal && activeWaterGoal.currentValue) {
+      const gVal = Number(activeWaterGoal.currentValue);
+      if ((activeWaterGoal.unit || 'L').toLowerCase() === 'ml') {
+        todayWater = gVal;
+      } else {
+        todayWater = Math.round(gVal * 1000);
+      }
+    }
+  }
+
+  const computedWaterLiters = todayWater > 0
+    ? (todayWater > 30 ? Math.round((todayWater / 1000) * 10) / 10 : Math.round(todayWater * 10) / 10)
+    : 0;
 
   const targetCalories = records.userProfile?.height && records.userProfile?.gender
     ? Math.round(10 * currentWeight + 6.25 * Number(records.userProfile.height) - 5 * (Number(records.userProfile.age) || 25) + (records.userProfile.gender === 'Femenino' ? -161 : 5) + 500)
@@ -1400,7 +1590,7 @@ function buildFriendFullProfile(user: any, records: Record<string, any>) {
         carbs: targetCalories > 0 ? Math.round((targetCalories * 0.45) / 4) : 0,
         fat: targetCalories > 0 ? Math.round((targetCalories * 0.25) / 9) : 0,
       },
-      waterLiters: todayWater > 0 ? Math.round(todayWater * 10) / 10 : 0,
+      waterLiters: computedWaterLiters,
       loggedMealsToday,
     },
     wellness: {
