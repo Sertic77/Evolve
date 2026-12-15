@@ -1849,6 +1849,209 @@ type State = {
 };
 
 
+
+// ---------------------------------------------------------------------------
+// Datos de demostración
+// Antes cada cuenta nueva arrancaba con registros de ejemplo (sueño, salud,
+// entrenamientos, medidas, peso, grasa, metas, retos). Ahora las cuentas nuevas
+// empiezan vacías, y esta función limpia esos ejemplos de datos ya guardados
+// (en el teléfono o en el servidor) sin tocar los registros reales del usuario.
+// ---------------------------------------------------------------------------
+const DEMO_WORKOUT_LOGS: any = {
+        '2026-09-15': [
+          {
+            id: 'seed-wk-1',
+            exerciseId: 'ex-bench',
+            sets: [{ id: 's1', weight: 75, reps: 8 }, { id: 's2', weight: 77.5, reps: 8 }],
+          },
+          {
+            id: 'seed-wk-2',
+            exerciseId: 'ex-squat',
+            sets: [{ id: 's3', weight: 100, reps: 8 }],
+          },
+        ],
+        '2026-10-10': [
+          {
+            id: 'seed-wk-3',
+            exerciseId: 'ex-bench',
+            sets: [{ id: 's4', weight: 80, reps: 8 }, { id: 's5', weight: 82.5, reps: 6 }],
+          },
+          {
+            id: 'seed-wk-4',
+            exerciseId: 'ex-squat',
+            sets: [{ id: 's6', weight: 107.5, reps: 8 }],
+          },
+        ],
+        '2026-10-24': [
+          {
+            id: 'seed-wk-5',
+            exerciseId: 'ex-bench',
+            sets: [{ id: 's7', weight: 82.5, reps: 8 }, { id: 's8', weight: 85, reps: 6 }],
+          },
+          {
+            id: 'seed-wk-6',
+            exerciseId: 'ex-squat',
+            sets: [{ id: 's9', weight: 112.5, reps: 8 }],
+          },
+        ],
+        '2026-10-30': [
+          {
+            id: 'seed-wk-7',
+            exerciseId: 'ex-bench',
+            sets: [{ id: 's10', weight: 85, reps: 8 }, { id: 's11', weight: 87.5, reps: 6 }],
+          },
+          {
+            id: 'seed-wk-8',
+            exerciseId: 'ex-squat',
+            sets: [{ id: 's12', weight: 117.5, reps: 8 }],
+          },
+        ],
+      };
+const DEMO_MEASUREMENT_LOGS: any = {
+        '2026-09-15': {
+          chest: 99.5,
+          right_arm: 34.5,
+          left_arm: 34.0,
+          waist: 83.5,
+          right_thigh: 56.0,
+          left_thigh: 56.0,
+          glutes: 95.5,
+          back: 106.5,
+          right_calf: 36.0,
+          left_calf: 36.0,
+          right_forearm: 28.0,
+          left_forearm: 28.0,
+        },
+        '2026-10-10': {
+          chest: 100.8,
+          right_arm: 35.2,
+          left_arm: 34.8,
+          waist: 82.2,
+          right_thigh: 57.0,
+          left_thigh: 57.0,
+          glutes: 96.8,
+          back: 108.2,
+          right_calf: 36.5,
+          left_calf: 36.5,
+          right_forearm: 28.5,
+          left_forearm: 28.5,
+        },
+        '2026-10-24': {
+          chest: 101.6,
+          right_arm: 35.8,
+          left_arm: 35.3,
+          waist: 81.4,
+          right_thigh: 57.6,
+          left_thigh: 57.6,
+          glutes: 97.6,
+          back: 109.5,
+          right_calf: 36.8,
+          left_calf: 36.8,
+          right_forearm: 28.8,
+          left_forearm: 28.8,
+        },
+        '2026-10-30': {
+          chest: 102,
+          right_arm: 36,
+          left_arm: 35.5,
+          waist: 81,
+          right_thigh: 58,
+          left_thigh: 58,
+          glutes: 98,
+          back: 110,
+          right_calf: 37,
+          left_calf: 37,
+          right_forearm: 29,
+          left_forearm: 29,
+        },
+      };
+const DEMO_WEIGHT_LOGS: any = {
+        '2026-09-15': 74.0,
+        '2026-10-10': 75.1,
+        '2026-10-24': 75.8,
+        '2026-10-30': 76.4,
+      };
+const DEMO_BODY_FAT_LOGS: any = {
+        '2026-09-15': 16.2,
+        '2026-10-10': 15.6,
+        '2026-10-24': 15.1,
+        '2026-10-30': 14.8,
+      };
+
+const jsonOf = (v: unknown) => {
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return '';
+  }
+};
+
+function withoutDemoByKey(logs: any, demo: any) {
+  if (!logs || typeof logs !== 'object') return logs;
+  const out: any = {};
+  let changed = false;
+  for (const [k, v] of Object.entries(logs)) {
+    if (demo && k in demo && jsonOf(demo[k]) === jsonOf(v)) {
+      changed = true;
+      continue;
+    }
+    out[k] = v;
+  }
+  return changed ? out : logs;
+}
+
+function withoutDemoByValue(logs: any, demo: any) {
+  if (!logs || typeof logs !== 'object') return logs;
+  const demoValues = new Set(Object.values(demo || {}).map(jsonOf));
+  const out: any = {};
+  let changed = false;
+  for (const [k, v] of Object.entries(logs)) {
+    if (demoValues.has(jsonOf(v))) {
+      changed = true;
+      continue;
+    }
+    out[k] = v;
+  }
+  return changed ? out : logs;
+}
+
+export function stripDemoData<T extends Record<string, any>>(data: T): T {
+  if (!data || typeof data !== 'object') return data;
+  const out: any = { ...data };
+  if (out.workoutLogs && typeof out.workoutLogs === 'object') {
+    const wl: any = {};
+    let changed = false;
+    for (const [day, items] of Object.entries(out.workoutLogs as Record<string, any[]>)) {
+      const kept = Array.isArray(items) ? items.filter((it) => !String(it?.id || '').startsWith('seed-')) : items;
+      if (Array.isArray(items) && kept.length !== items.length) changed = true;
+      if (Array.isArray(kept) && kept.length === 0) continue;
+      wl[day] = kept;
+    }
+    if (changed) out.workoutLogs = wl;
+  }
+  if ('measurementLogs' in out) out.measurementLogs = withoutDemoByKey(out.measurementLogs, DEMO_MEASUREMENT_LOGS);
+  if ('weightLogs' in out) out.weightLogs = withoutDemoByKey(out.weightLogs, DEMO_WEIGHT_LOGS);
+  if ('bodyFatLogs' in out) out.bodyFatLogs = withoutDemoByKey(out.bodyFatLogs, DEMO_BODY_FAT_LOGS);
+  // Sueño y salud de ejemplo se generan con fechas relativas a "hoy": se comparan por contenido
+  if ('sleepLogs' in out) out.sleepLogs = withoutDemoByValue(out.sleepLogs, SEED_SLEEP_LOGS);
+  if ('healthLogs' in out) out.healthLogs = withoutDemoByValue(out.healthLogs, SEED_HEALTH_LOGS);
+  if (Array.isArray(out.goals)) {
+    const g = out.goals.filter((x: any) => !String(x?.id || '').startsWith('goal-seed-'));
+    if (g.length !== out.goals.length) out.goals = g;
+  }
+  const demoInviteIds = new Set(INITIAL_SENT_INVITES.map((x) => x.id));
+  if (Array.isArray(out.sentWorkoutInvites)) {
+    const v = out.sentWorkoutInvites.filter((x: any) => !demoInviteIds.has(x?.id));
+    if (v.length !== out.sentWorkoutInvites.length) out.sentWorkoutInvites = v;
+  }
+  const demoChallengeIds = new Set(INITIAL_SENT_CHALLENGES.map((x) => x.id));
+  if (Array.isArray(out.sentChallenges)) {
+    const v = out.sentChallenges.filter((x: any) => !demoChallengeIds.has(x?.id));
+    if (v.length !== out.sentChallenges.length) out.sentChallenges = v;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Rendimiento: comparación barata para no re-emitir datos que no cambiaron
 // ---------------------------------------------------------------------------
@@ -1971,56 +2174,7 @@ export const useStore = create<State>()(
 
       // Entrenamiento
       exercises: SEED_EXERCISES,
-      workoutLogs: {
-        '2026-09-15': [
-          {
-            id: 'seed-wk-1',
-            exerciseId: 'ex-bench',
-            sets: [{ id: 's1', weight: 75, reps: 8 }, { id: 's2', weight: 77.5, reps: 8 }],
-          },
-          {
-            id: 'seed-wk-2',
-            exerciseId: 'ex-squat',
-            sets: [{ id: 's3', weight: 100, reps: 8 }],
-          },
-        ],
-        '2026-10-10': [
-          {
-            id: 'seed-wk-3',
-            exerciseId: 'ex-bench',
-            sets: [{ id: 's4', weight: 80, reps: 8 }, { id: 's5', weight: 82.5, reps: 6 }],
-          },
-          {
-            id: 'seed-wk-4',
-            exerciseId: 'ex-squat',
-            sets: [{ id: 's6', weight: 107.5, reps: 8 }],
-          },
-        ],
-        '2026-10-24': [
-          {
-            id: 'seed-wk-5',
-            exerciseId: 'ex-bench',
-            sets: [{ id: 's7', weight: 82.5, reps: 8 }, { id: 's8', weight: 85, reps: 6 }],
-          },
-          {
-            id: 'seed-wk-6',
-            exerciseId: 'ex-squat',
-            sets: [{ id: 's9', weight: 112.5, reps: 8 }],
-          },
-        ],
-        '2026-10-30': [
-          {
-            id: 'seed-wk-7',
-            exerciseId: 'ex-bench',
-            sets: [{ id: 's10', weight: 85, reps: 8 }, { id: 's11', weight: 87.5, reps: 6 }],
-          },
-          {
-            id: 'seed-wk-8',
-            exerciseId: 'ex-squat',
-            sets: [{ id: 's12', weight: 117.5, reps: 8 }],
-          },
-        ],
-      },
+      workoutLogs: {},
 
       upsertExercise: (ex) =>
         set((s) => {
@@ -2034,64 +2188,7 @@ export const useStore = create<State>()(
       setDayWorkout: (date, exercises) =>
         set((s) => ({ workoutLogs: { ...s.workoutLogs, [date]: exercises } })),
       // Medidas Corporales (Semillas con historial para gráfica de crecimiento)
-      measurementLogs: {
-        '2026-09-15': {
-          chest: 99.5,
-          right_arm: 34.5,
-          left_arm: 34.0,
-          waist: 83.5,
-          right_thigh: 56.0,
-          left_thigh: 56.0,
-          glutes: 95.5,
-          back: 106.5,
-          right_calf: 36.0,
-          left_calf: 36.0,
-          right_forearm: 28.0,
-          left_forearm: 28.0,
-        },
-        '2026-10-10': {
-          chest: 100.8,
-          right_arm: 35.2,
-          left_arm: 34.8,
-          waist: 82.2,
-          right_thigh: 57.0,
-          left_thigh: 57.0,
-          glutes: 96.8,
-          back: 108.2,
-          right_calf: 36.5,
-          left_calf: 36.5,
-          right_forearm: 28.5,
-          left_forearm: 28.5,
-        },
-        '2026-10-24': {
-          chest: 101.6,
-          right_arm: 35.8,
-          left_arm: 35.3,
-          waist: 81.4,
-          right_thigh: 57.6,
-          left_thigh: 57.6,
-          glutes: 97.6,
-          back: 109.5,
-          right_calf: 36.8,
-          left_calf: 36.8,
-          right_forearm: 28.8,
-          left_forearm: 28.8,
-        },
-        '2026-10-30': {
-          chest: 102,
-          right_arm: 36,
-          left_arm: 35.5,
-          waist: 81,
-          right_thigh: 58,
-          left_thigh: 58,
-          glutes: 98,
-          back: 110,
-          right_calf: 37,
-          left_calf: 37,
-          right_forearm: 29,
-          left_forearm: 29,
-        },
-      },
+      measurementLogs: {},
       setPartMeasurement: (date, part, value) =>
         set((s) => ({
           measurementLogs: {
@@ -2115,12 +2212,7 @@ export const useStore = create<State>()(
         }),
 
       // Peso Corporal
-      weightLogs: {
-        '2026-09-15': 74.0,
-        '2026-10-10': 75.1,
-        '2026-10-24': 75.8,
-        '2026-10-30': 76.4,
-      },
+      weightLogs: {},
       setDayWeight: (date, weight) =>
         set((s) => ({
           weightLogs: {
@@ -2136,12 +2228,7 @@ export const useStore = create<State>()(
         }),
 
       // Grasa Corporal (% de grasa)
-      bodyFatLogs: {
-        '2026-09-15': 16.2,
-        '2026-10-10': 15.6,
-        '2026-10-24': 15.1,
-        '2026-10-30': 14.8,
-      },
+      bodyFatLogs: {},
       setDayBodyFat: (date, bodyFat) =>
         set((s) => ({
           bodyFatLogs: {
@@ -2331,7 +2418,7 @@ export const useStore = create<State>()(
 
       // Bienestar: Salud
       healthMetrics: SEED_HEALTH_METRICS,
-      healthLogs: SEED_HEALTH_LOGS,
+      healthLogs: {},
 
       setHealthLog: (date, metricId, entry) =>
         set((s) => {
@@ -2365,12 +2452,12 @@ export const useStore = create<State>()(
         })),
 
       // Bienestar: Sueño y Smartband
-      sleepLogs: SEED_SLEEP_LOGS,
+      sleepLogs: {},
 
       setSleepLog: (date, entry) =>
         set((s) => ({
           sleepLogs: {
-            ...(s.sleepLogs || SEED_SLEEP_LOGS),
+            ...(s.sleepLogs || {}),
             [date]: entry,
           },
         })),
@@ -2382,7 +2469,7 @@ export const useStore = create<State>()(
             // No permitir sincronizar fechas futuras
             return s;
           }
-          const current = s.sleepLogs?.[date] || SEED_SLEEP_LOGS[date] || {
+          const current = s.sleepLogs?.[date] || {
             hours: 7,
             minutes: 35,
             bedtime: '23:20',
@@ -2410,7 +2497,7 @@ export const useStore = create<State>()(
           };
           return {
             sleepLogs: {
-              ...(s.sleepLogs || SEED_SLEEP_LOGS),
+              ...(s.sleepLogs || {}),
               [date]: updated,
             },
           };
@@ -2425,7 +2512,7 @@ export const useStore = create<State>()(
         })),
 
       // Metas & Objetivos
-      goals: SEED_GOALS,
+      goals: [],
       addGoal: (goal) =>
         set((s) => ({
           goals: [
@@ -2469,8 +2556,8 @@ export const useStore = create<State>()(
       // Amigos & Comunidad
       friends: [],
       friendNotifications: [],
-      sentWorkoutInvites: INITIAL_SENT_INVITES,
-      sentChallenges: INITIAL_SENT_CHALLENGES,
+      sentWorkoutInvites: [],
+      sentChallenges: [],
       pendingSentRequestUserIds: [],
       setPendingSentRequestUserIds: (ids) =>
         set((s) => (sameJson(s.pendingSentRequestUserIds, ids) ? s : { pendingSentRequestUserIds: ids })),
@@ -2969,10 +3056,10 @@ export const useStore = create<State>()(
           supplements: SEED_SUPPLEMENTS,
           supplementLogs: {},
           healthMetrics: SEED_HEALTH_METRICS,
-          healthLogs: SEED_HEALTH_LOGS,
-          sleepLogs: SEED_SLEEP_LOGS,
+          healthLogs: {},
+          sleepLogs: {},
           userProfile: DEFAULT_USER_PROFILE,
-          goals: SEED_GOALS,
+          goals: [],
           privacySettings: DEFAULT_PRIVACY_SETTINGS,
           friends: [],
           friendNotifications: [],
@@ -3028,7 +3115,8 @@ export const useStore = create<State>()(
           if (records.sentChallenges && Array.isArray(records.sentChallenges)) updates.sentChallenges = records.sentChallenges;
           if (records.pendingSentRequestUserIds && Array.isArray(records.pendingSentRequestUserIds)) updates.pendingSentRequestUserIds = records.pendingSentRequestUserIds;
           if (records.waterLogs && typeof records.waterLogs === 'object') updates.waterLogs = records.waterLogs;
-          return updates;
+          // Limpia registros de ejemplo que se hayan sincronizado al servidor en versiones anteriores
+          return stripDemoData(updates);
         }),
       resetUserData: () =>
         set({
@@ -3045,8 +3133,8 @@ export const useStore = create<State>()(
           supplements: SEED_SUPPLEMENTS,
           supplementLogs: {},
           healthMetrics: SEED_HEALTH_METRICS,
-          healthLogs: SEED_HEALTH_LOGS,
-          sleepLogs: SEED_SLEEP_LOGS,
+          healthLogs: {},
+          sleepLogs: {},
           userProfile: DEFAULT_USER_PROFILE,
           activePaletteId: 'default',
           customPalettes: [],
@@ -3074,7 +3162,8 @@ export const useStore = create<State>()(
         Object.fromEntries(
           Object.entries(state).filter(([k, v]) => typeof v !== 'function' && !TRANSIENT_KEYS.has(k)),
         ) as State,
-      merge: (persistedState: any, currentState) => ({
+      // stripDemoData limpia los registros de ejemplo que hayan quedado guardados de versiones anteriores
+      merge: (persistedState: any, currentState) => stripDemoData({
         ...currentState,
         ...(persistedState || {}),
         isModalOpen: false,
@@ -3099,22 +3188,22 @@ export const useStore = create<State>()(
         healthLogs:
           persistedState && persistedState.healthLogs && typeof persistedState.healthLogs === 'object'
             ? persistedState.healthLogs
-            : SEED_HEALTH_LOGS,
+            : {},
         sleepLogs:
           persistedState && persistedState.sleepLogs && typeof persistedState.sleepLogs === 'object'
             ? persistedState.sleepLogs
-            : SEED_SLEEP_LOGS,
+            : {},
         bodyFatLogs:
           persistedState && persistedState.bodyFatLogs && typeof persistedState.bodyFatLogs === 'object'
             ? persistedState.bodyFatLogs
             : currentState.bodyFatLogs,
         userProfile: { ...DEFAULT_USER_PROFILE, ...(persistedState?.userProfile || {}) },
-        goals: Array.isArray(persistedState?.goals) ? persistedState.goals : (currentState.goals || SEED_GOALS),
+        goals: Array.isArray(persistedState?.goals) ? persistedState.goals : (currentState.goals || []),
         privacySettings: { ...DEFAULT_PRIVACY_SETTINGS, ...(persistedState?.privacySettings || {}) },
         friends: Array.isArray(persistedState?.friends) ? (persistedState.friends as FriendUser[]).filter((f: FriendUser) => !f.id.startsWith('f-') || !SEED_FRIENDS.some((sf) => sf.id === f.id)) : (currentState.friends || []),
         friendNotifications: Array.isArray(persistedState?.friendNotifications) ? (persistedState.friendNotifications as FriendNotification[]).filter((n: FriendNotification) => !n.id.startsWith('notif-chal-demo') && !n.id.startsWith('notif-1') && !n.id.startsWith('notif-2') && !n.id.startsWith('notif-act-1')) : (currentState.friendNotifications || []),
-        sentWorkoutInvites: Array.isArray(persistedState?.sentWorkoutInvites) ? persistedState.sentWorkoutInvites : INITIAL_SENT_INVITES,
-        sentChallenges: Array.isArray(persistedState?.sentChallenges) ? persistedState.sentChallenges : INITIAL_SENT_CHALLENGES,
+        sentWorkoutInvites: Array.isArray(persistedState?.sentWorkoutInvites) ? persistedState.sentWorkoutInvites : [],
+        sentChallenges: Array.isArray(persistedState?.sentChallenges) ? persistedState.sentChallenges : [],
         pendingSentRequestUserIds: Array.isArray(persistedState?.pendingSentRequestUserIds) ? persistedState.pendingSentRequestUserIds : [],
         activePaletteId: persistedState?.activePaletteId || 'default',
         customPalettes: Array.isArray(persistedState?.customPalettes) ? persistedState.customPalettes : [],
@@ -3122,7 +3211,7 @@ export const useStore = create<State>()(
         typography: { ...DEFAULT_TYPOGRAPHY, ...(persistedState?.typography || {}) },
         homeWidgets: { ...DEFAULT_HOME_WIDGETS, ...(persistedState?.homeWidgets || {}) },
         waterLogs: persistedState?.waterLogs || currentState.waterLogs || {},
-      }),
+      } as State),
     },
   ),
 );

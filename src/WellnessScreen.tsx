@@ -28,11 +28,9 @@ import {
   HealthLogEntry,
   uid,
   SEED_HEALTH_METRICS,
-  SEED_HEALTH_LOGS,
   getActivePalette,
   getFontFamily,
   SleepLogEntry,
-  SEED_SLEEP_LOGS,
   ColorPalette,
 } from './store';
 import { useShallow } from 'zustand/react/shallow';
@@ -108,7 +106,7 @@ export default function WellnessScreen() {
   // Obtenemos los datos de sueño de la fecha seleccionada (nunca para fechas futuras)
   const rawSleepLog: SleepLogEntry | undefined = isFutureDate
     ? undefined
-    : (sleepLogs && sleepLogs[key]) || SEED_SLEEP_LOGS[key];
+    : sleepLogs && sleepLogs[key];
 
   const hasDataForDate = !isFutureDate && !!rawSleepLog && (rawSleepLog.hours > 0 || (rawSleepLog.activeCaloriesBurned ?? 0) > 0);
 
@@ -2318,6 +2316,9 @@ function WellnessModeSegmented({
 /* ==========================================================
    ESTILOS DE LA SECCIÓN BIENESTAR
 ========================================================== */
+// Objeto vacío estable para cuando aún no hay registros de salud
+const EMPTY_HEALTH_LOGS: Record<string, any> = {};
+
 const wellnessStyles = StyleSheet.create({
   rootContainer: {
     flex: 1,
@@ -3923,7 +3924,7 @@ function SleepAndCaloriesHistoricalChart({
       const d = new Date();
       d.setDate(d.getDate() - i);
       const k = dateKey(d);
-      const entry = logs[k] || SEED_SLEEP_LOGS[k];
+      const entry = logs[k];
       const has = !!entry && (entry.hours > 0 || (entry.activeCaloriesBurned ?? 0) > 0);
       const hours = entry ? entry.hours + (entry.minutes || 0) / 60 : 0;
       const cals = entry ? entry.activeCaloriesBurned || 0 : 0;
@@ -4738,7 +4739,7 @@ function HealthSection({
     rawHealthMetrics && Array.isArray(rawHealthMetrics) && rawHealthMetrics.length > 0
       ? rawHealthMetrics
       : SEED_HEALTH_METRICS;
-  const healthLogs = rawHealthLogs || SEED_HEALTH_LOGS;
+  const healthLogs = rawHealthLogs || EMPTY_HEALTH_LOGS;
 
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
