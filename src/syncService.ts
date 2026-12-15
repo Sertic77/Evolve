@@ -1,5 +1,5 @@
 import { AppState, AppStateStatus } from 'react-native';
-import { useStore } from './store';
+import { useStore, dateKey } from './store';
 import { calculateUserXpAndLevel, calculateWorkoutStreak } from './HomeScreen';
 import {
   apiSyncPush,
@@ -12,6 +12,7 @@ import {
 
 let syncTimeout: any = null;
 let isSyncing = false;
+let resyncRequested = false;
 let isInitialized = false;
 
 // Llaves de datos del usuario que se deben guardar en la base de datos (UserData)
@@ -77,7 +78,7 @@ export async function pushUserDataToDatabase(): Promise<{ success: boolean; erro
     // Si el perfil cambió, actualizamos también la tabla principal User con avatar, racha y nivel
     if (state.userProfile?.name || state.userProfile?.nickname || state.userProfile?.avatarUri) {
       try {
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = dateKey(new Date());
         const streakData = calculateWorkoutStreak(state.workoutLogs, todayStr);
         const xpData = calculateUserXpAndLevel(
           state.logs,
@@ -113,7 +114,8 @@ export async function pushUserDataToDatabase(): Promise<{ success: boolean; erro
     state.setSyncStatus('saved', new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     return { success: true };
   } catch (err: any) {
-    console.error('Error al guardar datos en la base de datos:', err);
+    // Error esperado cuando el servidor está apagado: el estado de sync ya lo muestra en la app
+    console.log('Error al guardar datos en la base de datos:', err?.message || err);
     state.setSyncStatus('error', undefined, err.message || 'Error de conexión');
     return { success: false, error: err.message };
   }
@@ -122,7 +124,18 @@ export async function pushUserDataToDatabase(): Promise<{ success: boolean; erro
 /**
  * Sincroniza amigos y notificaciones relacionales directamente desde la base de datos
  */
+let socialSyncInFlight: Promise<void> | null = null;
+
 export async function syncSocialFromDatabase(customToken?: string): Promise<void> {
+  // Evita acumular peticiones: si ya hay una sincronización social en curso, se reutiliza
+  if (socialSyncInFlight) return socialSyncInFlight;
+  socialSyncInFlight = doSyncSocialFromDatabase(customToken).finally(() => {
+    socialSyncInFlight = null;
+  });
+  return socialSyncInFlight;
+}
+
+async function doSyncSocialFromDatabase(customToken?: string): Promise<void> {
   const state = useStore.getState();
   const token = customToken || state.authToken;
 
@@ -190,7 +203,8 @@ export async function pullUserDataFromDatabase(): Promise<{ success: boolean; co
 
     return { success: true, count: keysCount };
   } catch (err: any) {
-    console.error('Error al descargar datos de la base de datos:', err);
+    // Error esperado cuando el servidor está apagado: el estado de sync ya lo muestra en la app
+    console.log('Error al descargar datos de la base de datos:', err?.message || err);
     state.setSyncStatus('error', undefined, err.message || 'Error de conexión');
     return { success: false, count: 0, error: err.message };
   }
@@ -206,12 +220,21 @@ export function scheduleDebouncedSync(delayMs = 1500) {
 
   syncTimeout = setTimeout(async () => {
     syncTimeout = null;
-    if (isSyncing) return;
+    if (isSyncing) {
+      // Antes este cambio se descartaba y no llegaba a la BD hasta el siguiente cambio.
+      // Ahora se marca para volver a sincronizar apenas termine la sincronización actual.
+      resyncRequested = true;
+      return;
+    }
     isSyncing = true;
     try {
       await pushUserDataToDatabase();
     } finally {
       isSyncing = false;
+      if (resyncRequested) {
+        resyncRequested = false;
+        scheduleDebouncedSync(350);
+      }
     }
   }, delayMs);
 }
@@ -242,11 +265,26 @@ export function initSyncService() {
     }
   } catch {}
 
-  // Escucha cambios en el estado de Zustand
-  useStore.subscribe((state) => {
+  // Escucha cambios en el estado de Zustand.
+  // Optimización: primero se compara por referencia cada llave sincronizable
+  // (muy barato). Solo si alguna cambió se serializa para confirmar que el
+  // contenido es distinto. Antes se serializaba TODA la data en cada cambio
+  // del store (abrir un modal, estado de sync, etc.).
+  useStore.subscribe((state, prevState) => {
     if (!state.isAuthenticated || !state.authToken) {
       lastSerialized = '';
       return;
+    }
+
+    if (lastSerialized && prevState) {
+      let changed = false;
+      for (const key of USER_DATA_SYNC_KEYS) {
+        if ((state as any)[key] !== (prevState as any)[key]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return;
     }
 
     try {

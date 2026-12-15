@@ -44,3 +44,9 @@ server/prisma/*.db-journal
 server/prisma/*.sqlite
 server/prisma/*.sqlite-journal
 
+
+# Evolve local
+expo-token.txt
+expo-diagnostico.txt
+server/backups/
+server/*.db

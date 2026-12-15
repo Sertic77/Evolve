@@ -35,6 +35,7 @@ import {
   SEED_SLEEP_LOGS,
   ColorPalette,
 } from './store';
+import { useShallow } from 'zustand/react/shallow';
 import {
   formatAlarmTime12h,
   parseAlarmTime,
@@ -79,7 +80,7 @@ export default function WellnessScreen() {
     activePaletteId,
     customPalettes,
     typography,
-  } = useStore();
+  } = useStore(useShallow((s) => ({ supplements: s.supplements, supplementLogs: s.supplementLogs, addSupplement: s.addSupplement, updateSupplement: s.updateSupplement, deleteSupplement: s.deleteSupplement, setSupplementAlarm: s.setSupplementAlarm, toggleSupplementDose: s.toggleSupplementDose, sleepLogs: s.sleepLogs, setSleepLog: s.setSleepLog, syncWatchData: s.syncWatchData, activePaletteId: s.activePaletteId, customPalettes: s.customPalettes, typography: s.typography })));
 
   const palette = getActivePalette({ activePaletteId, customPalettes });
   const titleFont = getFontFamily(typography?.titles || 'system');
@@ -4337,6 +4338,17 @@ function HealthMetricsSVGChart({
       }
     });
 
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (entries.length > 0) {
+      const matchIdx = entries.findIndex((e) => e.dateStr === currentDateKey);
+      setSelectedIdx(matchIdx >= 0 ? matchIdx : entries.length - 1);
+    } else {
+      setSelectedIdx(null);
+    }
+  }, [entries.length, currentDateKey, metric.id]);
+
   if (entries.length === 0) {
     return (
       <View style={healthStyles.emptyChartBox}>
@@ -4348,17 +4360,6 @@ function HealthMetricsSVGChart({
       </View>
     );
   }
-
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (entries.length > 0) {
-      const matchIdx = entries.findIndex((e) => e.dateStr === currentDateKey);
-      setSelectedIdx(matchIdx >= 0 ? matchIdx : entries.length - 1);
-    } else {
-      setSelectedIdx(null);
-    }
-  }, [entries.length, currentDateKey, metric.id]);
 
   const allVals = entries.flatMap((e) => [e.val, e.val2 || e.val]);
   const minVal = Math.max(0, Math.min(...allVals) - 10);
@@ -4386,7 +4387,7 @@ function HealthMetricsSVGChart({
       : null;
 
   // Fechas espaciadas uniformemente para el eje inferior (máximo 4 a 5)
-  const sampledDateIndices = React.useMemo(() => {
+  const sampledDateIndices = (() => {
     if (points.length <= 5) {
       return points.map((_, i) => i);
     }
@@ -4397,7 +4398,7 @@ function HealthMetricsSVGChart({
       indices.push(Math.round(i * step));
     }
     return Array.from(new Set(indices));
-  }, [points.length]);
+  })();
 
   let pathD = `M ${points[0].x} ${points[0].y}`;
   for (let i = 1; i < points.length; i++) {
@@ -4731,7 +4732,7 @@ function HealthSection({
     setHealthLog,
     addHealthMetric,
     deleteHealthMetric,
-  } = useStore();
+  } = useStore(useShallow((s) => ({ healthMetrics: s.healthMetrics, healthLogs: s.healthLogs, setHealthLog: s.setHealthLog, addHealthMetric: s.addHealthMetric, deleteHealthMetric: s.deleteHealthMetric })));
 
   const healthMetrics =
     rawHealthMetrics && Array.isArray(rawHealthMetrics) && rawHealthMetrics.length > 0

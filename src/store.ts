@@ -1,6 +1,6 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   apiSendFriendRequest,
@@ -1848,6 +1848,87 @@ type State = {
   setModalOpen: (open: boolean) => void;
 };
 
+
+// ---------------------------------------------------------------------------
+// Rendimiento: comparación barata para no re-emitir datos que no cambiaron
+// ---------------------------------------------------------------------------
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Persistencia con escritura agrupada (debounce)
+// Antes se serializaba y escribía TODO el estado en AsyncStorage en cada
+// cambio (abrir un modal, cada sincronización, etc.), lo que causaba tirones.
+// Ahora se agrupan los cambios y se escribe como máximo cada 400 ms, y se
+// fuerza la escritura cuando la app pasa a segundo plano.
+// ---------------------------------------------------------------------------
+const PERSIST_DEBOUNCE_MS = 400;
+let pendingPersist: { name: string; value: StorageValue<any> } | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushPersist(): Promise<void> {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  const job = pendingPersist;
+  pendingPersist = null;
+  if (!job) return Promise.resolve();
+  return AsyncStorage.setItem(job.name, JSON.stringify(job.value)).catch((e) => {
+    console.warn('No se pudo guardar el estado local:', e);
+  });
+}
+
+const debouncedAsyncStorage: PersistStorage<any> = {
+  getItem: async (name) => {
+    const raw = await AsyncStorage.getItem(name);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as StorageValue<any>;
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name, value) => {
+    pendingPersist = { name, value };
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      void flushPersist();
+    }, PERSIST_DEBOUNCE_MS);
+  },
+  removeItem: async (name) => {
+    if (pendingPersist?.name === name) {
+      pendingPersist = null;
+      if (persistTimer) {
+        clearTimeout(persistTimer);
+        persistTimer = null;
+      }
+    }
+    await AsyncStorage.removeItem(name);
+  },
+};
+
+if (Platform.OS !== 'web') {
+  AppState.addEventListener('change', (next) => {
+    if (next === 'background' || next === 'inactive') {
+      void flushPersist();
+    }
+  });
+} else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('beforeunload', () => {
+    void flushPersist();
+  });
+}
+
+// Estado efímero que no tiene sentido guardar en el dispositivo
+const TRANSIENT_KEYS = new Set(['isModalOpen', 'lastModalClosedAt', 'syncStatus', 'syncError']);
+
 export const useStore = create<State>()(
   persist(
     (set) => ({
@@ -2351,7 +2432,7 @@ export const useStore = create<State>()(
             {
               ...goal,
               id: uid(),
-              createdAt: new Date().toISOString().split('T')[0],
+              createdAt: dateKey(new Date()),
               completed: false,
             },
             ...(s.goals || []),
@@ -2372,7 +2453,7 @@ export const useStore = create<State>()(
               ? {
                   ...g,
                   completed: !g.completed,
-                  completedAt: !g.completed ? new Date().toISOString().split('T')[0] : undefined,
+                  completedAt: !g.completed ? dateKey(new Date()) : undefined,
                 }
               : g,
           ),
@@ -2391,7 +2472,8 @@ export const useStore = create<State>()(
       sentWorkoutInvites: INITIAL_SENT_INVITES,
       sentChallenges: INITIAL_SENT_CHALLENGES,
       pendingSentRequestUserIds: [],
-      setPendingSentRequestUserIds: (ids) => set({ pendingSentRequestUserIds: ids }),
+      setPendingSentRequestUserIds: (ids) =>
+        set((s) => (sameJson(s.pendingSentRequestUserIds, ids) ? s : { pendingSentRequestUserIds: ids })),
 
       addFriend: (friend) =>
         set((s) => {
@@ -2718,8 +2800,9 @@ export const useStore = create<State>()(
           };
         }),
 
-      setFriendsFromDb: (friends) => set({ friends }),
-      setNotificationsFromDb: (notifications) => set({ friendNotifications: notifications }),
+      setFriendsFromDb: (friends) => set((s) => (sameJson(s.friends, friends) ? s : { friends })),
+      setNotificationsFromDb: (notifications) =>
+        set((s) => (sameJson(s.friendNotifications, notifications) ? s : { friendNotifications: notifications })),
 
       // Personalización
       activePaletteId: 'default',
@@ -2986,7 +3069,11 @@ export const useStore = create<State>()(
     }),
     {
       name: 'evolve-app-data',
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: debouncedAsyncStorage,
+      partialize: (state) =>
+        Object.fromEntries(
+          Object.entries(state).filter(([k, v]) => typeof v !== 'function' && !TRANSIENT_KEYS.has(k)),
+        ) as State,
       merge: (persistedState: any, currentState) => ({
         ...currentState,
         ...(persistedState || {}),
@@ -3007,16 +3094,18 @@ export const useStore = create<State>()(
           persistedState && Array.isArray(persistedState.healthMetrics) && persistedState.healthMetrics.length > 0
             ? persistedState.healthMetrics
             : SEED_HEALTH_METRICS,
+        // Los datos de ejemplo solo se cargan la primera vez (cuando la llave no existe).
+        // Si el usuario borró todos sus registros, se respeta y no vuelven a aparecer.
         healthLogs:
-          persistedState && persistedState.healthLogs && Object.keys(persistedState.healthLogs).length > 0
+          persistedState && persistedState.healthLogs && typeof persistedState.healthLogs === 'object'
             ? persistedState.healthLogs
             : SEED_HEALTH_LOGS,
         sleepLogs:
-          persistedState && persistedState.sleepLogs && Object.keys(persistedState.sleepLogs).length > 0
+          persistedState && persistedState.sleepLogs && typeof persistedState.sleepLogs === 'object'
             ? persistedState.sleepLogs
             : SEED_SLEEP_LOGS,
         bodyFatLogs:
-          persistedState && persistedState.bodyFatLogs && Object.keys(persistedState.bodyFatLogs).length > 0
+          persistedState && persistedState.bodyFatLogs && typeof persistedState.bodyFatLogs === 'object'
             ? persistedState.bodyFatLogs
             : currentState.bodyFatLogs,
         userProfile: { ...DEFAULT_USER_PROFILE, ...(persistedState?.userProfile || {}) },
@@ -3024,8 +3113,8 @@ export const useStore = create<State>()(
         privacySettings: { ...DEFAULT_PRIVACY_SETTINGS, ...(persistedState?.privacySettings || {}) },
         friends: Array.isArray(persistedState?.friends) ? (persistedState.friends as FriendUser[]).filter((f: FriendUser) => !f.id.startsWith('f-') || !SEED_FRIENDS.some((sf) => sf.id === f.id)) : (currentState.friends || []),
         friendNotifications: Array.isArray(persistedState?.friendNotifications) ? (persistedState.friendNotifications as FriendNotification[]).filter((n: FriendNotification) => !n.id.startsWith('notif-chal-demo') && !n.id.startsWith('notif-1') && !n.id.startsWith('notif-2') && !n.id.startsWith('notif-act-1')) : (currentState.friendNotifications || []),
-        sentWorkoutInvites: Array.isArray(persistedState?.sentWorkoutInvites) && persistedState.sentWorkoutInvites.length > 0 ? persistedState.sentWorkoutInvites : INITIAL_SENT_INVITES,
-        sentChallenges: Array.isArray(persistedState?.sentChallenges) && persistedState.sentChallenges.length > 0 ? persistedState.sentChallenges : INITIAL_SENT_CHALLENGES,
+        sentWorkoutInvites: Array.isArray(persistedState?.sentWorkoutInvites) ? persistedState.sentWorkoutInvites : INITIAL_SENT_INVITES,
+        sentChallenges: Array.isArray(persistedState?.sentChallenges) ? persistedState.sentChallenges : INITIAL_SENT_CHALLENGES,
         pendingSentRequestUserIds: Array.isArray(persistedState?.pendingSentRequestUserIds) ? persistedState.pendingSentRequestUserIds : [],
         activePaletteId: persistedState?.activePaletteId || 'default',
         customPalettes: Array.isArray(persistedState?.customPalettes) ? persistedState.customPalettes : [],

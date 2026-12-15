@@ -3,5 +3,10 @@
   "compilerOptions": {
     "strict": true
   },
-  "exclude": ["node_modules", "evolve", ".expo"]
+  "exclude": [
+    "node_modules",
+    "evolve",
+    ".expo",
+    "server"
+  ]
 }

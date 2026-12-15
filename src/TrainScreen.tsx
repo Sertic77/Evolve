@@ -31,6 +31,7 @@ import {
   getActivePalette,
   SEED_EXERCISES,
 } from './store';
+import { useShallow } from 'zustand/react/shallow';
 import { DateSelector, PrimaryButton, s } from './components';
 
 const MUSCLE_GROUPS = ['Todos', 'Pecho', 'Espalda', 'Piernas', 'Hombros', 'Brazos', 'Core', 'Calistenia', 'CrossFit', 'Cardio', 'Deporte'];
@@ -243,7 +244,7 @@ export default function TrainScreen() {
   const [date, setDate] = useState(new Date());
   const key = dateKey(date);
 
-  const { exercises: storedExercises, workoutLogs, setDayWorkout, upsertExercise, activePaletteId, customPalettes } = useStore();
+  const { exercises: storedExercises, workoutLogs, setDayWorkout, upsertExercise, activePaletteId, customPalettes } = useStore(useShallow((s) => ({ exercises: s.exercises, workoutLogs: s.workoutLogs, setDayWorkout: s.setDayWorkout, upsertExercise: s.upsertExercise, activePaletteId: s.activePaletteId, customPalettes: s.customPalettes })));
   const palette = getActivePalette({ activePaletteId, customPalettes });
 
   // Fusionar ejercicios predeterminados de la app con los ejercicios del usuario
@@ -1463,7 +1464,7 @@ function WorkoutDayLog({
   dayKey: string;
   onOpenExercisePicker: () => void;
 }) {
-  const { setDayWorkout, activePaletteId, customPalettes, deletedPaletteIds } = useStore();
+  const { setDayWorkout, activePaletteId, customPalettes, deletedPaletteIds } = useStore(useShallow((s) => ({ setDayWorkout: s.setDayWorkout, activePaletteId: s.activePaletteId, customPalettes: s.customPalettes, deletedPaletteIds: s.deletedPaletteIds })));
   const palette = getActivePalette({ activePaletteId, customPalettes, deletedPaletteIds });
   const [exerciseModes, setExerciseModes] = useState<Record<string, 'reps' | 'time'>>({});
   const [timeHoursMap, setTimeHoursMap] = useState<Record<string, boolean>>({});

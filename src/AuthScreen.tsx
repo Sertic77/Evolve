@@ -19,6 +19,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useStore, getActivePalette, GenderOption, calculateAgeFromBirthDate } from './store';
+import { useShallow } from 'zustand/react/shallow';
 import {
   apiLogin,
   apiRegister,
@@ -48,7 +49,7 @@ function getPaletteColorWithAlpha(hexColor: string, alpha: number): string {
 }
 
 export default function AuthScreen() {
-  const { activePaletteId, customPalettes, deletedPaletteIds, setAuth, setUserProfile } = useStore();
+  const { activePaletteId, customPalettes, deletedPaletteIds, setAuth, setUserProfile } = useStore(useShallow((s) => ({ activePaletteId: s.activePaletteId, customPalettes: s.customPalettes, deletedPaletteIds: s.deletedPaletteIds, setAuth: s.setAuth, setUserProfile: s.setUserProfile })));
   const palette = getActivePalette({ activePaletteId, customPalettes, deletedPaletteIds });
 
   // ==========================================================
@@ -390,8 +391,10 @@ export default function AuthScreen() {
       setRegisterVerifyModalOpen(true);
 
       Alert.alert(
-        'Código de Autenticación Generado',
-        `Hemos generado tu código de seguridad:\n\n🔑 ${res.verificationCode || '123456'}\n\nDigítalo a continuación para finalizar la creación de tu cuenta.`,
+        res.verificationCode ? 'Código de Autenticación Generado' : 'Revisa tu correo',
+        res.verificationCode
+          ? `Hemos generado tu código de seguridad:\n\n🔑 ${res.verificationCode}\n\nDigítalo a continuación para finalizar la creación de tu cuenta.`
+          : `Te enviamos un código de 6 dígitos a ${cleanEmail}.\n\nDigítalo a continuación para finalizar la creación de tu cuenta. Si no lo ves, revisa la carpeta de spam.`,
       );
     } catch (err: any) {
       Alert.alert(
@@ -461,8 +464,10 @@ export default function AuthScreen() {
         setRegisterVerifyCode(res.verificationCode);
       }
       Alert.alert(
-        'Nuevo Código Generado',
-        `Tu nuevo código de autenticación es:\n\n🔑 ${res.verificationCode || '123456'}\n\nDigítalo para completar tu registro.`,
+        res.verificationCode ? 'Nuevo Código Generado' : 'Código reenviado',
+        res.verificationCode
+          ? `Tu nuevo código de autenticación es:\n\n🔑 ${res.verificationCode}\n\nDigítalo para completar tu registro.`
+          : `Te enviamos un código nuevo a ${cleanEmail}. Si no lo ves, revisa la carpeta de spam.`,
       );
     } catch (err: any) {
       Alert.alert('Error', err.message || 'No se pudo reenviar el código.');
@@ -486,8 +491,10 @@ export default function AuthScreen() {
       }
       setRecoveryStep(2);
       Alert.alert(
-        'Código de Seguridad Generado',
-        `Tu código de recuperación es:\n\n🔑 ${res.resetCode || '123456'}\n\nIngrésalo junto a tu nueva contraseña para continuar.`,
+        res.resetCode ? 'Código de Seguridad Generado' : 'Revisa tu correo',
+        res.resetCode
+          ? `Tu código de recuperación es:\n\n🔑 ${res.resetCode}\n\nIngrésalo junto a tu nueva contraseña para continuar.`
+          : `Si ${clean} está registrado, te enviamos un código de recuperación. Ingrésalo junto a tu nueva contraseña. Si no lo ves, revisa la carpeta de spam.`,
       );
     } catch (err: any) {
       Alert.alert('Error', err.message || 'No se pudo generar el código.');

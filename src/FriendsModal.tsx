@@ -364,9 +364,14 @@ export function FriendsModal({
       fetchRequests();
     }
 
-    // Polling inteligente mientras el modal de amigos esté abierto (cada 8 seg para no saturar red)
+    // Polling inteligente solo mientras el modal de amigos esté abierto (cada 8 seg para no saturar red)
+    if (!visible) {
+      return () => {
+        isMounted = false;
+      };
+    }
     const livePoll = setInterval(() => {
-      if (isMounted && visible) {
+      if (isMounted) {
         syncSocialFromDatabase();
         fetchRequests();
       }
@@ -2640,15 +2645,30 @@ function FriendProfileObserverModal({
   dataFont?: string;
 }) {
   const [realProfile, setRealProfile] = useState<FriendFullProfile | null>(null);
-  const [loadingRealProfile, setLoadingRealProfile] = useState(true);
+  const [loadingRealProfile, setLoadingRealProfile] = useState(false);
+  // Estado separado para el "jalar para refrescar": en iOS, si el RefreshControl
+  // arranca con refreshing=true dentro de un Modal, el ícono de carga se queda pegado.
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string>('');
+  const [liveError, setLiveError] = useState(false);
+  // Identificador de la última consulta: descarta respuestas viejas (p. ej. al cambiar de amigo)
+  const requestIdRef = useRef(0);
 
-  const fetchLiveProfile = useCallback(async (isInitial = false) => {
+  const fetchLiveProfile = useCallback(async (mode: 'initial' | 'button' | 'pull' = 'button') => {
     const target = friend?.id || friend?.nickname;
-    if (!target) return;
-    if (isInitial) setLoadingRealProfile(true);
+    if (!target) {
+      setLoadingRealProfile(false);
+      setPullRefreshing(false);
+      return;
+    }
+    const requestId = ++requestIdRef.current;
+    const startedAt = Date.now();
+    if (mode === 'pull') setPullRefreshing(true);
+    else setLoadingRealProfile(true);
     try {
       const res = await apiGetUserFullProfile(target);
+      if (requestId !== requestIdRef.current) return;
+      setLiveError(false);
       if (res.success && res.fullProfile) {
         setRealProfile(res.fullProfile);
         setLastRefreshedAt(
@@ -2656,19 +2676,33 @@ function FriendProfileObserverModal({
         );
       }
     } catch (err: any) {
-      console.log('Error al consultar perfil en vivo:', err.message);
+      console.log('Error al consultar perfil en vivo:', err?.message);
+      if (requestId === requestIdRef.current) setLiveError(true);
     } finally {
-      setLoadingRealProfile(false);
+      // Siempre se apaga el indicador, aunque la respuesta sea vieja o haya error.
+      // En iOS el RefreshControl se queda pegado si pasa de true a false demasiado
+      // rápido, así que se mantiene visible al menos 700 ms.
+      if (requestId === requestIdRef.current) {
+        setLoadingRealProfile(false);
+        const elapsed = Date.now() - startedAt;
+        const wait = Math.max(0, 700 - elapsed);
+        setTimeout(() => {
+          if (requestId === requestIdRef.current) setPullRefreshing(false);
+        }, wait);
+      }
     }
   }, [friend?.id, friend?.nickname]);
 
   useEffect(() => {
     if (visible && friend) {
       // Cada vez que se da clic en Observar, ejecutamos una consulta limpia e inmediata a la BD
-      fetchLiveProfile(true);
+      fetchLiveProfile('initial');
     } else {
+      requestIdRef.current++;
       setRealProfile(null);
-      setLoadingRealProfile(true);
+      setLoadingRealProfile(false);
+      setPullRefreshing(false);
+      setLiveError(false);
     }
   }, [visible, friend?.id, friend?.nickname, fetchLiveProfile]);
 
@@ -2712,9 +2746,26 @@ function FriendProfileObserverModal({
               )}
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <View style={styles.observerPill}>
-                    <Ionicons name="eye" size={12} color="#10B981" style={{ marginRight: 4 }} />
-                    <Text style={styles.observerPillText}>MODO OBSERVADOR EN VIVO</Text>
+                  <View
+                    style={[
+                      styles.observerPill,
+                      liveError && !loadingRealProfile && { backgroundColor: '#F59E0B1F' },
+                    ]}
+                  >
+                    <Ionicons
+                      name={liveError && !loadingRealProfile ? 'cloud-offline' : 'eye'}
+                      size={12}
+                      color={liveError && !loadingRealProfile ? '#D97706' : '#10B981'}
+                      style={{ marginRight: 4 }}
+                    />
+                    <Text
+                      style={[
+                        styles.observerPillText,
+                        liveError && !loadingRealProfile && { color: '#D97706' },
+                      ]}
+                    >
+                      {liveError && !loadingRealProfile ? 'SIN CONEXIÓN · DATOS GUARDADOS' : 'MODO OBSERVADOR EN VIVO'}
+                    </Text>
                     {loadingRealProfile && (
                       <ActivityIndicator size="small" color="#10B981" style={{ marginLeft: 6, transform: [{ scale: 0.7 }] }} />
                     )}
@@ -2735,7 +2786,7 @@ function FriendProfileObserverModal({
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <TouchableOpacity
-                onPress={() => fetchLiveProfile(true)}
+                onPress={() => fetchLiveProfile('button')}
                 style={[
                   styles.refreshIconBtn,
                   {
@@ -2834,8 +2885,8 @@ function FriendProfileObserverModal({
             contentContainerStyle={{ paddingBottom: 24 }}
             refreshControl={
               <RefreshControl
-                refreshing={loadingRealProfile}
-                onRefresh={() => fetchLiveProfile(false)}
+                refreshing={pullRefreshing}
+                onRefresh={() => fetchLiveProfile('pull')}
                 colors={[friendPrimary]}
                 tintColor={friendPrimary}
               />

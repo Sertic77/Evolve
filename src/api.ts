@@ -3,19 +3,47 @@ import { Platform } from 'react-native';
 
 const STORAGE_KEY_SERVER_URL = '@evolve_server_url';
 
-// URL predeterminada inteligente según plataforma
-export const DEFAULT_SERVER_URL = Platform.select({
-  android: 'http://192.168.78.209:3001', // IP local de tu PC para que funcione en dispositivos físicos y Expo Go
-  ios: 'http://192.168.78.209:3001',
-  default: 'http://localhost:3001',
-});
+/**
+ * Servidor dedicado de Evolve (contenedor Docker en el servidor de la casa),
+ * accesible por Tailscale desde cualquier red.
+ * Se puede cambiar sin tocar código con la variable EXPO_PUBLIC_API_URL,
+ * o desde la pantalla de inicio de sesión (se guarda en el dispositivo).
+ */
+export const DEFAULT_SERVER_URL: string =
+  (process.env.EXPO_PUBLIC_API_URL || '').trim() || 'http://100.75.237.39:3002';
+
+// Direcciones antiguas que ya no existen: si quedaron guardadas, se ignoran
+const OBSOLETE_SERVER_URLS = ['http://192.168.78.209:3001', 'http://192.168.101.50:3001', 'http://192.168.0.168:3002'];
+
+/**
+ * fetch con tiempo límite. Sin esto, si el servidor no responde, las peticiones
+ * se quedaban colgadas hasta ~60 s y se acumulaban con el polling cada 10 s.
+ */
+const DEFAULT_TIMEOUT_MS = 15000;
+const LONG_TIMEOUT_MS = 45000;
+
+function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(input, { ...init, signal: controller.signal })
+    .catch((err: any) => {
+      if (err?.name === 'AbortError') {
+        throw new Error('El servidor tardó demasiado en responder. Revisa tu conexión.');
+      }
+      throw new Error('No se pudo conectar con el servidor. Revisa tu conexión o la URL del servidor.');
+    })
+    .finally(() => clearTimeout(timeoutId));
+}
 
 let currentServerUrl = DEFAULT_SERVER_URL;
 
 // Inicializar la URL desde AsyncStorage si existe
 AsyncStorage.getItem(STORAGE_KEY_SERVER_URL).then((saved) => {
-  if (saved && saved.trim()) {
-    currentServerUrl = saved.trim();
+  const clean = saved?.trim().replace(/\/+$/, '');
+  if (clean && !OBSOLETE_SERVER_URLS.includes(clean)) {
+    currentServerUrl = clean;
+  } else if (clean) {
+    AsyncStorage.removeItem(STORAGE_KEY_SERVER_URL).catch(() => {});
   }
 });
 
@@ -83,7 +111,7 @@ export async function apiSendRegisterCode(payload: {
   email: string;
   verificationCode?: string;
 }> {
-  const res = await fetch(`${getServerUrl()}/api/auth/send-register-code`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/send-register-code`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -107,7 +135,7 @@ export async function apiRegister(payload: {
   age?: number;
   verificationCode?: string;
 }): Promise<AuthResponse & { userProfile?: any }> {
-  const res = await fetch(`${getServerUrl()}/api/auth/register`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -126,7 +154,7 @@ export async function apiForgotPassword(email: string): Promise<{
   email: string;
   resetCode?: string;
 }> {
-  const res = await fetch(`${getServerUrl()}/api/auth/forgot-password`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/forgot-password`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
@@ -144,7 +172,7 @@ export async function apiResetPassword(payload: {
   code: string;
   newPassword: string;
 }): Promise<{ success: boolean; message: string }> {
-  const res = await fetch(`${getServerUrl()}/api/auth/reset-password`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/reset-password`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -167,7 +195,7 @@ export async function apiCheckNickname(
     if (excludeUserId) {
       url += `&excludeUserId=${encodeURIComponent(excludeUserId.trim())}`;
     }
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'GET',
     });
     const data = await res.json();
@@ -182,7 +210,7 @@ export async function apiCheckEmail(
 ): Promise<{ exists: boolean; user?: any }> {
   try {
     const clean = encodeURIComponent(email.trim().toLowerCase());
-    const res = await fetch(`${getServerUrl()}/api/auth/check-email?email=${clean}`, {
+    const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/check-email?email=${clean}`, {
       method: 'GET',
     });
     const data = await res.json();
@@ -197,7 +225,7 @@ export async function apiLogin(payload: {
   identifier?: string;
   password: string;
 }): Promise<AuthResponse> {
-  const res = await fetch(`${getServerUrl()}/api/auth/login`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -228,7 +256,7 @@ export async function apiSocialLogin(payload: {
   name: string;
   avatarUrl?: string;
 }): Promise<SocialAuthResponse> {
-  const res = await fetch(`${getServerUrl()}/api/auth/social`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/social`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -253,7 +281,7 @@ export async function apiSocialRegister(payload: {
   age?: number;
   avatarUrl?: string;
 }): Promise<AuthResponse & { userProfile?: any }> {
-  const res = await fetch(`${getServerUrl()}/api/auth/social-register`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/social-register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -267,7 +295,7 @@ export async function apiSocialRegister(payload: {
 }
 
 export async function apiGetMe(token: string): Promise<AuthResponse['user']> {
-  const res = await fetch(`${getServerUrl()}/api/auth/me`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/me`, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -293,7 +321,7 @@ export async function apiUpdateProfile(
     totalXp?: number;
   },
 ): Promise<AuthResponse['user']> {
-  const res = await fetch(`${getServerUrl()}/api/auth/profile`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/auth/profile`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -313,14 +341,14 @@ export async function apiSyncPush(
   token: string,
   records: Record<string, any>,
 ): Promise<{ success: boolean; syncedAt: string }> {
-  const res = await fetch(`${getServerUrl()}/api/sync/push`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/sync/push`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({ records }),
-  });
+  }, LONG_TIMEOUT_MS);
 
   const data = await res.json();
   if (!res.ok) {
@@ -330,12 +358,12 @@ export async function apiSyncPush(
 }
 
 export async function apiSyncPull(token: string): Promise<Record<string, any>> {
-  const res = await fetch(`${getServerUrl()}/api/sync/pull`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/sync/pull`, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
     },
-  });
+  }, LONG_TIMEOUT_MS);
 
   const data = await res.json();
   if (!res.ok) {
@@ -367,7 +395,7 @@ export async function apiGetUsers(token?: string, query?: string): Promise<DbUse
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${getServerUrl()}/api/users${q}`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/users${q}`, {
     method: 'GET',
     headers,
   });
@@ -394,10 +422,10 @@ export async function apiGetUserFullProfile(
   }
 
   const timestamp = Date.now();
-  const res = await fetch(`${getServerUrl()}/api/users/${encodeURIComponent(clean)}/full-profile?_t=${timestamp}`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/users/${encodeURIComponent(clean)}/full-profile?_t=${timestamp}`, {
     method: 'GET',
     headers,
-  });
+  }, 8000);
 
   const data = await res.json();
   if (!res.ok) {
@@ -410,7 +438,7 @@ export async function apiAddFriend(
   token: string,
   payload: { friendId?: string; friendNickname?: string },
 ): Promise<{ success: boolean; message: string }> {
-  const res = await fetch(`${getServerUrl()}/api/friends/add`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/friends/add`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -430,7 +458,7 @@ export async function apiSendFriendRequest(
   token: string,
   payload: { receiverNickname?: string; receiverId?: string; message?: string },
 ): Promise<{ success: boolean; request: any }> {
-  const res = await fetch(`${getServerUrl()}/api/friends/request`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/friends/request`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -447,7 +475,7 @@ export async function apiSendFriendRequest(
 }
 
 export async function apiGetFriendRequests(token: string): Promise<{ received: any[]; sent: any[] }> {
-  const res = await fetch(`${getServerUrl()}/api/friends/requests`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/friends/requests`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -464,7 +492,7 @@ export async function apiRespondFriendRequest(
   requestId: string,
   accept: boolean,
 ): Promise<{ success: boolean; status: string }> {
-  const res = await fetch(`${getServerUrl()}/api/friends/request/${requestId}/respond`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/friends/request/${requestId}/respond`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -481,7 +509,7 @@ export async function apiRespondFriendRequest(
 }
 
 export async function apiGetFriends(token: string): Promise<{ friends: any[] }> {
-  const res = await fetch(`${getServerUrl()}/api/friends`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/friends`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -494,7 +522,7 @@ export async function apiGetFriends(token: string): Promise<{ friends: any[] }> 
 }
 
 export async function apiRemoveFriend(token: string, friendId: string): Promise<{ success: boolean }> {
-  const res = await fetch(`${getServerUrl()}/api/friends/${friendId}`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/friends/${friendId}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -518,7 +546,7 @@ export async function apiSendWorkoutInvite(
     note?: string;
   },
 ): Promise<{ success: boolean; invitation: any }> {
-  const res = await fetch(`${getServerUrl()}/api/workouts/invite`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/workouts/invite`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -539,7 +567,7 @@ export async function apiRespondWorkoutInvite(
   inviteId: string,
   accept: boolean,
 ): Promise<{ success: boolean }> {
-  const res = await fetch(`${getServerUrl()}/api/workouts/invite/${inviteId}/respond`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/workouts/invite/${inviteId}/respond`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -566,7 +594,7 @@ export async function apiSendChallenge(
     message?: string;
   },
 ): Promise<{ success: boolean; challenge: any }> {
-  const res = await fetch(`${getServerUrl()}/api/challenges`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/challenges`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -587,7 +615,7 @@ export async function apiRespondChallenge(
   challengeId: string,
   accept: boolean,
 ): Promise<{ success: boolean }> {
-  const res = await fetch(`${getServerUrl()}/api/challenges/${challengeId}/respond`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/challenges/${challengeId}/respond`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -607,7 +635,7 @@ export async function apiCancelWorkoutInvite(
   token: string,
   inviteId: string,
 ): Promise<{ success: boolean }> {
-  const res = await fetch(`${getServerUrl()}/api/workouts/invite/${inviteId}/cancel`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/workouts/invite/${inviteId}/cancel`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -632,7 +660,7 @@ export async function apiUpdateWorkoutInvite(
     note?: string;
   },
 ): Promise<{ success: boolean; invitation: any }> {
-  const res = await fetch(`${getServerUrl()}/api/workouts/invite/${inviteId}`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/workouts/invite/${inviteId}`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -651,7 +679,7 @@ export async function apiCancelChallenge(
   token: string,
   challengeId: string,
 ): Promise<{ success: boolean }> {
-  const res = await fetch(`${getServerUrl()}/api/challenges/${challengeId}/cancel`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/challenges/${challengeId}/cancel`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -676,7 +704,7 @@ export async function apiUpdateChallenge(
     message?: string;
   },
 ): Promise<{ success: boolean; challenge: any }> {
-  const res = await fetch(`${getServerUrl()}/api/challenges/${challengeId}`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/challenges/${challengeId}`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -692,7 +720,7 @@ export async function apiUpdateChallenge(
 }
 
 export async function apiGetNotifications(token: string): Promise<{ notifications: any[] }> {
-  const res = await fetch(`${getServerUrl()}/api/notifications`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/notifications`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -708,7 +736,7 @@ export async function apiMarkNotificationsRead(
   token: string,
   notificationIds?: string[],
 ): Promise<{ success: boolean }> {
-  const res = await fetch(`${getServerUrl()}/api/notifications/read`, {
+  const res = await fetchWithTimeout(`${getServerUrl()}/api/notifications/read`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',

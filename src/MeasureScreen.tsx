@@ -52,6 +52,7 @@ import {
   addMacros,
   ZERO,
 } from './store';
+import { useShallow } from 'zustand/react/shallow';
 
 /* ==========================================================
    CONFIGURACIÓN Y METADATOS DE PARTES DEL CUERPO
@@ -66,6 +67,9 @@ export type GenderModel =
   | 'male_afro'
   | 'female_afro';
 
+// Objeto vacío estable: evita que el selector del store devuelva un objeto nuevo en cada render
+const EMPTY_NUMBER_RECORD: Record<string, number> = {};
+
 export const CROQUIS_MODELS: {
   key: GenderModel;
   gender: 'male' | 'female';
@@ -74,6 +78,8 @@ export const CROQUIS_MODELS: {
   badge: string;
   frontImage: any;
   backImage: any;
+  /** Miniatura liviana para el selector de modelos (evita decodificar 16 imágenes grandes) */
+  thumbImage: any;
 }[] = [
   {
     key: 'male',
@@ -82,6 +88,7 @@ export const CROQUIS_MODELS: {
     subtitle: 'Estructura esbelta y definida, proporciones atléticas y porte moderno.',
     badge: 'ASIÁTICO FIT',
     frontImage: require('../assets/croquis/male_asian_front.jpg'),
+    thumbImage: require('../assets/croquis/thumbs/male_asian_front.jpg'),
     backImage: require('../assets/croquis/male_asian_back.jpg'),
   },
   {
@@ -91,6 +98,7 @@ export const CROQUIS_MODELS: {
     subtitle: 'Silueta estilizada y tonificada, cintura esculpida y porte elegante.',
     badge: 'FITNESS ASIÁTICA',
     frontImage: require('../assets/croquis/female_asian_front.jpg'),
+    thumbImage: require('../assets/croquis/thumbs/female_asian_front.jpg'),
     backImage: require('../assets/croquis/female_asian_back.jpg'),
   },
   {
@@ -100,6 +108,7 @@ export const CROQUIS_MODELS: {
     subtitle: 'Complexión atlética y definida, piel trigueña cálida y hombros dominantes.',
     badge: 'LATINO FIT',
     frontImage: require('../assets/croquis/male_latino_front.jpg'),
+    thumbImage: require('../assets/croquis/thumbs/male_latino_front.jpg'),
     backImage: require('../assets/croquis/male_latino_back.jpg'),
   },
   {
@@ -109,6 +118,7 @@ export const CROQUIS_MODELS: {
     subtitle: 'Silueta tonificada y atlética, piel morena cálida y cintura definida.',
     badge: 'LATINA FITNESS',
     frontImage: require('../assets/croquis/female_latina_front.jpg'),
+    thumbImage: require('../assets/croquis/thumbs/female_latina_front.jpg'),
     backImage: require('../assets/croquis/female_latina_back.jpg'),
   },
   {
@@ -118,6 +128,7 @@ export const CROQUIS_MODELS: {
     subtitle: 'Estructura muscular definida, hombros amplios y complexión estilizada.',
     badge: 'ATLETA CLARO',
     frontImage: require('../assets/croquis/male_white_front.jpg'),
+    thumbImage: require('../assets/croquis/thumbs/male_white_front.jpg'),
     backImage: require('../assets/croquis/male_white_back.jpg'),
   },
   {
@@ -127,6 +138,7 @@ export const CROQUIS_MODELS: {
     subtitle: 'Proporciones armónicas y tonificadas, porte fitness y cintura esculpida.',
     badge: 'FITNESS CLARA',
     frontImage: require('../assets/croquis/female_white_front.jpg'),
+    thumbImage: require('../assets/croquis/thumbs/female_white_front.jpg'),
     backImage: require('../assets/croquis/female_white_back.jpg'),
   },
   {
@@ -136,6 +148,7 @@ export const CROQUIS_MODELS: {
     subtitle: 'Musculatura densa, hombros dominantes y estética imponente.',
     badge: 'POTENCIA AFRO',
     frontImage: require('../assets/croquis/male_afro_front.jpg'),
+    thumbImage: require('../assets/croquis/thumbs/male_afro_front.jpg'),
     backImage: require('../assets/croquis/male_afro_back.jpg'),
   },
   {
@@ -145,6 +158,7 @@ export const CROQUIS_MODELS: {
     subtitle: 'Silueta atlética y estilizada, glúteos y piernas torneadas con porte elegante.',
     badge: 'FUERZA AFRO',
     frontImage: require('../assets/croquis/female_afro_front.jpg'),
+    thumbImage: require('../assets/croquis/thumbs/female_afro_front.jpg'),
     backImage: require('../assets/croquis/female_afro_back.jpg'),
   },
 ];
@@ -357,7 +371,7 @@ export default function MeasureScreen() {
     deleteDayBodyFat,
     addProgressPhoto,
     deleteProgressPhoto,
-  } = useStore();
+  } = useStore(useShallow((s) => ({ measurementLogs: s.measurementLogs, weightLogs: s.weightLogs, photoLogs: s.photoLogs, logs: s.logs, ingredients: s.ingredients, exercises: s.exercises, workoutLogs: s.workoutLogs, setPartMeasurement: s.setPartMeasurement, deletePartMeasurement: s.deletePartMeasurement, setDayWeight: s.setDayWeight, deleteDayWeight: s.deleteDayWeight, bodyFatLogs: s.bodyFatLogs, setDayBodyFat: s.setDayBodyFat, deleteDayBodyFat: s.deleteDayBodyFat, addProgressPhoto: s.addProgressPhoto, deleteProgressPhoto: s.deleteProgressPhoto })));
 
   const [isGifFullscreen, setIsGifFullscreen] = useState<boolean>(false);
 
@@ -620,7 +634,7 @@ function MeasureModeSegmented({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
 
   const options = [
     { label: 'Medidas', icon: 'body-outline' },
@@ -725,7 +739,7 @@ function AnimeBodyMapCard({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
   const registeredCount = Object.keys(measurements).length;
   const { width: windowWidth } = useWindowDimensions();
   const currentModelDef = CROQUIS_MODELS.find((m) => m.key === genderModel) || CROQUIS_MODELS[0];
@@ -1054,7 +1068,7 @@ function BodyMeasureBubble({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
   const hasVal = value !== undefined && value > 0;
 
   return (
@@ -1127,7 +1141,7 @@ function GenderModelSelectModal({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -1186,7 +1200,7 @@ function GenderModelSelectModal({
                     ]}
                   >
                     <Image
-                      source={m.frontImage}
+                      source={m.thumbImage}
                       style={measureStyles.modelOptionPreviewImage}
                       resizeMode="cover"
                     />
@@ -1230,7 +1244,7 @@ function AnimeBodyVector({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
 
   const modelDef = CROQUIS_MODELS.find((m) => m.key === genderModel) || CROQUIS_MODELS[0];
   const imageSource = view === 'front' ? modelDef.frontImage : modelDef.backImage;
@@ -1508,7 +1522,7 @@ function BodyPartGrowthChartCard({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
   const [timeFilter, setTimeFilter] = useState<TimeFilterRange>('ALL');
   const [timeDropdownOpen, setTimeDropdownOpen] = useState(false);
   const { width: screenWidth } = useWindowDimensions();
@@ -2049,7 +2063,7 @@ function MeasurementsSummaryGrid({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
 
   const sections: {
     title: string;
@@ -2190,7 +2204,7 @@ function MeasurementEditModal({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
 
   const info = BODY_PARTS_INFO[partKey];
   const [valStr, setValStr] = useState<string>(
@@ -2346,7 +2360,7 @@ function WeightEditModal({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
 
   const [valStr, setValStr] = useState<string>(
     currentWeight !== undefined ? String(currentWeight) : ''
@@ -3771,7 +3785,7 @@ function ProgressPhotosSection({
   const activePaletteId = useStore((s) => s.activePaletteId);
   const customPalettes = useStore((s) => s.customPalettes);
   const palette = getActivePalette({ activePaletteId, customPalettes });
-  const bodyFatLogs = useStore((s) => s.bodyFatLogs || {});
+  const bodyFatLogs = useStore((s) => s.bodyFatLogs ?? EMPTY_NUMBER_RECORD);
   const { alertConfig, showAlert, hideAlert } = useCustomAlert();
 
   const [activeAngleModal, setActiveAngleModal] = useState<'front' | 'side' | 'back' | null>(null);
@@ -4072,6 +4086,7 @@ function ProgressPhotosSection({
       ingredients,
       workoutLogs,
       measurementLogs,
+      bodyFatLogs,
     ]
   );
 

@@ -53,6 +53,7 @@ import {
   DEFAULT_HOME_WIDGETS,
   HomeVisibleWidgets,
 } from './store';
+import { useShallow } from 'zustand/react/shallow';
 import { pushUserDataToDatabase, pullUserDataFromDatabase } from './syncService';
 import { FriendsModal, CalendarDatePickerModal } from './FriendsModal';
 import { apiCheckNickname } from './api';
@@ -461,7 +462,7 @@ export function calculateUserXpAndLevel(
   // +40 XP para ambos atletas cuando ambos registran entrenamiento en el calendario en la fecha pactada
   let partnerWorkoutXp = 0;
   let partnerWorkoutsCount = 0;
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = dateKey(new Date());
   const processedPartnerDates = new Set<string>();
 
   // Revisar invitaciones enviadas y aceptadas
@@ -591,7 +592,7 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: string) 
     syncStatus,
     lastSyncedAt,
     syncError,
-  } = useStore();
+  } = useStore(useShallow((s) => ({ userProfile: s.userProfile, setUserProfile: s.setUserProfile, activePaletteId: s.activePaletteId, customPalettes: s.customPalettes, deletedPaletteIds: s.deletedPaletteIds, typography: s.typography, homeWidgets: s.homeWidgets, waterLogs: s.waterLogs, logs: s.logs, ingredients: s.ingredients, workoutLogs: s.workoutLogs, exercises: s.exercises, measurementLogs: s.measurementLogs, sleepLogs: s.sleepLogs, photoLogs: s.photoLogs, supplements: s.supplements, supplementLogs: s.supplementLogs, healthLogs: s.healthLogs, weightLogs: s.weightLogs, bodyFatLogs: s.bodyFatLogs, logout: s.logout, syncStatus: s.syncStatus, lastSyncedAt: s.lastSyncedAt, syncError: s.syncError })));
 
   const [syncingManual, setSyncingManual] = useState(false);
   const { alertConfig, showAlert, hideAlert } = useCustomAlert();
@@ -3234,7 +3235,7 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
     syncStatus,
     lastSyncedAt,
     syncError,
-  } = useStore();
+  } = useStore(useShallow((s) => ({ userProfile: s.userProfile, setUserProfile: s.setUserProfile, activePaletteId: s.activePaletteId, customPalettes: s.customPalettes, typography: s.typography, homeWidgets: s.homeWidgets, setActivePalette: s.setActivePalette, addCustomPalette: s.addCustomPalette, updatePalette: s.updatePalette, deleteCustomPalette: s.deleteCustomPalette, deletePalette: s.deletePalette, deletedPaletteIds: s.deletedPaletteIds, setTypography: s.setTypography, setHomeWidgets: s.setHomeWidgets, authUser: s.authUser, logout: s.logout, syncStatus: s.syncStatus, lastSyncedAt: s.lastSyncedAt, syncError: s.syncError })));
 
   // Estados Borrador (Draft) para Settings: Solo se guardan al pulsar el botón "Guardar Cambios"
   const [draftPaletteId, setDraftPaletteId] = useState(activePaletteId);
@@ -7742,9 +7743,7 @@ function GoalsModal({
     setTargetVal(preset.targetVal);
     setUnit(preset.unit);
     setGoalTitle(preset.title);
-    const futureDate = new Date(Date.now() + preset.targetDateOffsetDays * 86400000)
-      .toISOString()
-      .split('T')[0];
+    const futureDate = dateKey(new Date(Date.now() + preset.targetDateOffsetDays * 86400000));
     setTargetDate(futureDate);
   };
 
@@ -8638,8 +8637,8 @@ function GoalsModal({
                 <View style={goalModalStyles.quickDateRow}>
                   {[
                     { label: 'Siempre', val: '2099-12-31' },
-                    { label: '1 Mes', val: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0] },
-                    { label: '3 Meses', val: new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0] },
+                    { label: '1 Mes', val: dateKey(new Date(Date.now() + 30 * 86400000)) },
+                    { label: '3 Meses', val: dateKey(new Date(Date.now() + 90 * 86400000)) },
                     { label: 'Fin de Año', val: '2026-12-31' },
                   ].map((d, i) => (
                     <TouchableOpacity

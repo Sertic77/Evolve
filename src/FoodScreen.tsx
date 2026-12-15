@@ -31,6 +31,7 @@ import {
   FoodUnit,
   getActivePalette,
 } from './store';
+import { useShallow } from 'zustand/react/shallow';
 import {
   MacroSummary,
   MainNavigationSegmented,
@@ -69,7 +70,7 @@ export default function FoodScreen() {
   const [savedMealDraft, setSavedMealDraft] = useState<SavedMeal | null>(null);
 
   const key = dateKey(date);
-  const { ingredients, logs, setDayMeals, upsertIngredient } = useStore();
+  const { ingredients, logs, setDayMeals, upsertIngredient } = useStore(useShallow((s) => ({ ingredients: s.ingredients, logs: s.logs, setDayMeals: s.setDayMeals, upsertIngredient: s.upsertIngredient })));
   const meals = logs[key] ?? [];
 
   const total = useMemo(
@@ -302,7 +303,7 @@ function DayLog({
   dayKey: string;
   onOpenPicker: (blockId: string, itemId: string) => void;
 }) {
-  const { ingredients, savedMeals, setDayMeals, upsertSavedMeal, activePaletteId, customPalettes } = useStore();
+  const { ingredients, savedMeals, setDayMeals, upsertSavedMeal, activePaletteId, customPalettes } = useStore(useShallow((s) => ({ ingredients: s.ingredients, savedMeals: s.savedMeals, setDayMeals: s.setDayMeals, upsertSavedMeal: s.upsertSavedMeal, activePaletteId: s.activePaletteId, customPalettes: s.customPalettes })));
   const palette = getActivePalette({ activePaletteId, customPalettes });
   const [pickModalOpen, setPickModalOpen] = useState(false);
 
@@ -575,7 +576,7 @@ const confirmDelete = (msg: string, onConfirm: () => void) => {
 
 /* --- Lista de Ingredientes con Buscador Seguro --- */
 function IngredientsList() {
-  const { ingredients, upsertIngredient, deleteIngredient, activePaletteId, customPalettes } = useStore();
+  const { ingredients, upsertIngredient, deleteIngredient, activePaletteId, customPalettes } = useStore(useShallow((s) => ({ ingredients: s.ingredients, upsertIngredient: s.upsertIngredient, deleteIngredient: s.deleteIngredient, activePaletteId: s.activePaletteId, customPalettes: s.customPalettes })));
   const palette = getActivePalette({ activePaletteId, customPalettes });
   const [query, setQuery] = useState('');
   const [editingIng, setEditingIng] = useState<Ingredient | null>(null);
@@ -898,7 +899,7 @@ function SavedMealsList({
   setDraft: (d: SavedMeal | null) => void;
   onOpenPickerForDraft: (itemId: string) => void;
 }) {
-  const { savedMeals, ingredients, upsertSavedMeal, deleteSavedMeal, activePaletteId, customPalettes } = useStore();
+  const { savedMeals, ingredients, upsertSavedMeal, deleteSavedMeal, activePaletteId, customPalettes } = useStore(useShallow((s) => ({ savedMeals: s.savedMeals, ingredients: s.ingredients, upsertSavedMeal: s.upsertSavedMeal, deleteSavedMeal: s.deleteSavedMeal, activePaletteId: s.activePaletteId, customPalettes: s.customPalettes })));
   const palette = getActivePalette({ activePaletteId, customPalettes });
 
   return (

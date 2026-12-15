@@ -4,6 +4,16 @@ import dotenv from 'dotenv';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { PrismaClient } from '@prisma/client';
+import {
+  rateLimit,
+  resetHits,
+  generateCode,
+  safeEqual,
+  MAX_CODE_ATTEMPTS,
+  emailEnabled,
+  sendCodeEmail,
+  logSecurityConfig,
+} from './security';
 
 dotenv.config();
 
@@ -12,8 +22,22 @@ const prisma = new PrismaClient();
 const PORT = Number(process.env.PORT) || 3001;
 const JWT_SECRET = process.env.JWT_SECRET || 'evolve_secret_fallback_key';
 
+// Si el servidor queda detrás de un proxy/túnel (p. ej. Cloudflare Tunnel), TRUST_PROXY=1
+// permite leer la IP real del cliente para el límite de intentos.
+if (process.env.TRUST_PROXY) {
+  app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+}
+
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
+
+const MIN = 60 * 1000;
+const bodyEmail = (req: Request) => (req.body?.email ? String(req.body.email) : null);
+const bodyLoginId = (req: Request) => {
+  const b = req.body || {};
+  const v = b.identifier || b.nickname || b.email;
+  return v ? String(v).trim().toLowerCase().replace(/^@/, '') : null;
+};
 
 // Helper: Generación de token JWT
 function generateToken(user: { id: string; email: string }) {
@@ -330,10 +354,10 @@ app.get('/api/health', (_req: Request, res: Response) => {
 ========================================================= */
 
 // Almacén en memoria para códigos de verificación de registro (15 minutos de vigencia)
-const registrationVerificationCodes = new Map<string, { code: string; expiresAt: number }>();
+const registrationVerificationCodes = new Map<string, { code: string; expiresAt: number; attempts: number }>();
 
 // 0. SOLICITAR CÓDIGO DE AUTENTICACIÓN PARA REGISTRO
-app.post('/api/auth/send-register-code', async (req: Request, res: Response) => {
+app.post('/api/auth/send-register-code', rateLimit({ name: 'regcode', max: 5, ipMax: 20, windowMs: 60 * MIN, keyFn: bodyEmail }), async (req: Request, res: Response) => {
   try {
     const { email, nickname } = req.body;
     if (!email) {
@@ -366,18 +390,33 @@ app.post('/api/auth/send-register-code', async (req: Request, res: Response) => 
     }
 
     // Generar código numérico de 6 dígitos
-    const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const verificationCode = generateCode();
     const expiresAt = Date.now() + 15 * 60 * 1000; // 15 minutos
 
-    registrationVerificationCodes.set(cleanEmail, { code: verificationCode, expiresAt });
+    registrationVerificationCodes.set(cleanEmail, { code: verificationCode, expiresAt, attempts: 0 });
 
-    console.log(`📩 [REGISTRO] Código de autenticación generado para ${cleanEmail}: ${verificationCode}`);
+    if (emailEnabled) {
+      try {
+        await sendCodeEmail(cleanEmail, 'register', verificationCode);
+      } catch (mailErr) {
+        console.error('Error enviando correo de registro:', mailErr);
+        registrationVerificationCodes.delete(cleanEmail);
+        return res.status(502).json({ error: 'No pudimos enviar el correo con tu código. Inténtalo de nuevo en unos minutos.' });
+      }
+      console.log(`📩 [REGISTRO] Código enviado por correo a ${cleanEmail}`);
+      return res.json({
+        success: true,
+        message: 'Te enviamos un código de 6 dígitos a tu correo.',
+        email: cleanEmail,
+      });
+    }
 
+    console.log(`📩 [REGISTRO][MODO PRUEBAS] Código para ${cleanEmail}: ${verificationCode}`);
     return res.json({
       success: true,
       message: 'Código de autenticación generado correctamente.',
       email: cleanEmail,
-      verificationCode, // Se provee para permitir verificación fluida en el dispositivo
+      verificationCode, // Solo en modo pruebas (sin SMTP configurado)
     });
   } catch (error) {
     console.error('Error en /api/auth/send-register-code:', error);
@@ -386,7 +425,7 @@ app.post('/api/auth/send-register-code', async (req: Request, res: Response) => 
 });
 
 // 1. REGISTRO CON CORREO, CONTRASEÑA Y CÓDIGO DE VERIFICACIÓN
-app.post('/api/auth/register', async (req: Request, res: Response) => {
+app.post('/api/auth/register', rateLimit({ name: 'register', max: 20, ipMax: 20, windowMs: 60 * MIN }), async (req: Request, res: Response) => {
   try {
     const { email, password, name, nickname, gender, height, birthDate, age, verificationCode } = req.body;
 
@@ -427,7 +466,14 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
       });
     }
 
-    if (storedCodeEntry.code !== cleanCode) {
+    if (!safeEqual(storedCodeEntry.code, cleanCode)) {
+      storedCodeEntry.attempts += 1;
+      if (storedCodeEntry.attempts >= MAX_CODE_ATTEMPTS) {
+        registrationVerificationCodes.delete(cleanEmail);
+        return res.status(400).json({
+          error: 'Demasiados intentos con un código incorrecto. Solicita un código nuevo.',
+        });
+      }
       return res.status(400).json({
         error: 'El código de autenticación digitado es incorrecto. Verifica los 6 dígitos ingresados.',
       });
@@ -580,10 +626,10 @@ app.get('/api/auth/check-email', async (req: Request, res: Response) => {
 });
 
 // Almacén en memoria para códigos de recuperación de contraseña (con expiración de 15 minutos)
-const passwordResetCodes = new Map<string, { code: string; expiresAt: number }>();
+const passwordResetCodes = new Map<string, { code: string; expiresAt: number; attempts: number }>();
 
 // 2.1 SOLICITAR CÓDIGO DE RECUPERACIÓN DE CONTRASEÑA
-app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+app.post('/api/auth/forgot-password', rateLimit({ name: 'forgot', max: 5, ipMax: 20, windowMs: 60 * MIN, keyFn: bodyEmail }), async (req: Request, res: Response) => {
   try {
     const { email } = req.body;
     if (!email) {
@@ -593,23 +639,42 @@ app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
     const cleanEmail = String(email).trim().toLowerCase();
     const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
 
+    const genericOk = {
+      success: true,
+      message: 'Si el correo está registrado, te enviamos un código de recuperación.',
+      email: cleanEmail,
+    };
+
     if (!user) {
+      // Con correo real activo no se revela si la cuenta existe (evita enumerar usuarios)
+      if (emailEnabled) return res.json(genericOk);
       return res.status(404).json({ error: 'No existe una cuenta registrada con este correo electrónico.' });
     }
 
     // Generar código numérico de 6 dígitos
-    const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const resetCode = generateCode();
     const expiresAt = Date.now() + 15 * 60 * 1000; // 15 minutos
 
-    passwordResetCodes.set(cleanEmail, { code: resetCode, expiresAt });
+    passwordResetCodes.set(cleanEmail, { code: resetCode, expiresAt, attempts: 0 });
 
-    console.log(`🔑 Código de recuperación generado para ${cleanEmail}: ${resetCode}`);
+    if (emailEnabled) {
+      try {
+        await sendCodeEmail(cleanEmail, 'reset', resetCode);
+      } catch (mailErr) {
+        console.error('Error enviando correo de recuperación:', mailErr);
+        passwordResetCodes.delete(cleanEmail);
+        return res.status(502).json({ error: 'No pudimos enviar el correo de recuperación. Inténtalo de nuevo en unos minutos.' });
+      }
+      console.log(`🔑 Código de recuperación enviado por correo a ${cleanEmail}`);
+      return res.json(genericOk);
+    }
 
+    console.log(`🔑 [MODO PRUEBAS] Código de recuperación para ${cleanEmail}: ${resetCode}`);
     return res.json({
       success: true,
       message: 'Código de recuperación generado exitosamente.',
       email: cleanEmail,
-      resetCode, // Proporcionado para permitir verificación inmediata en el dispositivo
+      resetCode, // Solo en modo pruebas (sin SMTP configurado)
     });
   } catch (error) {
     console.error('Error en /api/auth/forgot-password:', error);
@@ -618,7 +683,7 @@ app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
 });
 
 // 2.2 RESTABLECER CONTRASEÑA CON CÓDIGO
-app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
+app.post('/api/auth/reset-password', rateLimit({ name: 'reset', max: 10, ipMax: 30, windowMs: 60 * MIN, keyFn: bodyEmail }), async (req: Request, res: Response) => {
   try {
     const { email, code, newPassword } = req.body;
 
@@ -643,7 +708,12 @@ app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'El código de recuperación ha expirado. Por favor solicita uno nuevo.' });
     }
 
-    if (storedEntry.code !== cleanCode) {
+    if (!safeEqual(storedEntry.code, cleanCode)) {
+      storedEntry.attempts += 1;
+      if (storedEntry.attempts >= MAX_CODE_ATTEMPTS) {
+        passwordResetCodes.delete(cleanEmail);
+        return res.status(400).json({ error: 'Demasiados intentos con un código incorrecto. Solicita un código nuevo.' });
+      }
       return res.status(400).json({ error: 'El código de recuperación es incorrecto. Verifica los 6 dígitos ingresados.' });
     }
 
@@ -676,7 +746,7 @@ app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
 });
 
 // 2. INICIO DE SESIÓN CON CORREO O NICKNAME Y CONTRASEÑA
-app.post('/api/auth/login', async (req: Request, res: Response) => {
+app.post('/api/auth/login', rateLimit({ name: 'login', max: 10, ipMax: 50, windowMs: 15 * MIN, keyFn: bodyLoginId }), async (req: Request, res: Response) => {
   try {
     const { email, identifier, nickname, password } = req.body;
     const rawInput = String(identifier || nickname || email || '').trim();
@@ -699,14 +769,15 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       },
     });
 
-    // Fallback insensible a mayúsculas para SQLite
+    // Fallback insensible a mayúsculas para SQLite (consulta directa en vez de cargar TODOS los usuarios)
     if (!user) {
-      const allUsers = await prisma.user.findMany();
-      user = allUsers.find((u) => {
-        const uEmail = u.email ? u.email.trim().toLowerCase() : '';
-        const uNick = u.nickname ? u.nickname.trim().toLowerCase().replace('@', '') : '';
-        return uEmail === cleanInput || uNick === cleanNick;
-      }) || null;
+      const matches = await prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM "User"
+        WHERE LOWER(TRIM(email)) = ${cleanInput}
+           OR LOWER(REPLACE(TRIM(nickname), '@', '')) = ${cleanNick}
+        LIMIT 1
+      `;
+      user = matches.length > 0 ? await prisma.user.findUnique({ where: { id: matches[0].id } }) : null;
     }
 
     if (!user || !user.passwordHash) {
@@ -717,6 +788,9 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     if (!isMatch) {
       return res.status(401).json({ error: 'Credenciales inválidas. Verifica tu correo o nickname y contraseña.' });
     }
+
+    // Inicio de sesión correcto: se limpia el contador de intentos de esa cuenta
+    resetHits(`login:id:${cleanNick}`);
 
     const token = generateToken(user);
 
@@ -743,7 +817,15 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
 });
 
 // 3. INICIO DE SESIÓN SOCIAL (GOOGLE / APPLE)
+// SEGURIDAD: estos endpoints aceptaban cualquier correo sin verificar el token de Google/Apple,
+// lo que permitía entrar a la cuenta de otra persona. Quedan desactivados hasta implementar
+// la verificación real del token (la app actualmente no los usa).
+const socialLoginAllowed = process.env.ALLOW_UNVERIFIED_SOCIAL_LOGIN === 'true';
+
 app.post('/api/auth/social', async (req: Request, res: Response) => {
+  if (!socialLoginAllowed) {
+    return res.status(503).json({ error: 'El inicio de sesión con Google/Apple no está disponible por ahora.' });
+  }
   try {
     const { provider, providerId, email, name, avatarUrl } = req.body;
 
@@ -813,6 +895,9 @@ app.post('/api/auth/social', async (req: Request, res: Response) => {
 
 // 3.1 REGISTRO SOCIAL CON DATOS BIOMÉTRICOS Y NICKNAME OBLIGATORIO
 app.post('/api/auth/social-register', async (req: Request, res: Response) => {
+  if (!socialLoginAllowed) {
+    return res.status(503).json({ error: 'El registro con Google/Apple no está disponible por ahora.' });
+  }
   try {
     const { provider, providerId, email, name, nickname, gender, height, birthDate, age, avatarUrl } = req.body;
 
@@ -2873,6 +2958,7 @@ app.listen(PORT, '0.0.0.0', async () => {
   console.log(`📡 URL Local:   http://localhost:${PORT}`);
   console.log(`📡 Red Móvil:   http://0.0.0.0:${PORT}`);
   console.log(`===============================================`);
+  logSecurityConfig();
 
   // Seed de comunidad desactivado (solo usuarios registrados en base de datos)
   // await seedCommunityAthletes();
