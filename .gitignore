@@ -50,3 +50,11 @@ expo-token.txt
 expo-diagnostico.txt
 server/backups/
 server/*.db
+
+# Carpetas nativas generadas por "expo prebuild"
+/android
+/ios
+# Llave de firma de Android (NO subir)
+*.keystore
+*.jks
+keystore.properties
