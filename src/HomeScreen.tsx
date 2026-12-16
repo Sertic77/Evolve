@@ -17,6 +17,7 @@ import {
   useWindowDimensions,
   ActivityIndicator,
   PanResponder,
+  Keyboard,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
@@ -57,6 +58,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { pushUserDataToDatabase, pullUserDataFromDatabase } from './syncService';
 import { FriendsModal, CalendarDatePickerModal } from './FriendsModal';
 import { apiCheckNickname } from './api';
+import { HAS_NATIVE_DATE_PICKER, formatBirthDate, useBirthDatePicker } from './components';
 
 const COLOR_SWATCHES = [
   '#8B5CF6', // Lavanda
@@ -3391,6 +3393,11 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
   const [editBirthDate, setEditBirthDate] = useState(userProfile?.birthDate || '2001-08-15');
   const [editGender, setEditGender] = useState<GenderOption>(userProfile?.gender || 'Masculino');
   const editCalculatedAge = useMemo(() => calculateAgeFromBirthDate(editBirthDate), [editBirthDate]);
+  // Al elegir en el calendario se guarda de inmediato (antes se guardaba al salir del campo de texto).
+  const profileBirthPicker = useBirthDatePicker(editBirthDate, (d) => {
+    setEditBirthDate(d);
+    setUserProfile({ birthDate: d, age: calculateAgeFromBirthDate(d) });
+  });
 
   const [nickChecking, setNickChecking] = useState(false);
   const [nickAvailable, setNickAvailable] = useState<boolean | null>(true);
@@ -3439,7 +3446,10 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
     const timer = setTimeout(async () => {
       try {
         const res = await apiCheckNickname(raw, authUser?.id);
-        if (res.available) {
+        if (res.offline) {
+          setNickAvailable(null);
+          setNickMessage('No se pudo verificar: sin conexión con el servidor');
+        } else if (res.available) {
           setNickAvailable(true);
           setNickMessage(`@${raw} está disponible`);
         } else {
@@ -4314,26 +4324,53 @@ function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => 
                   />
 
                   <Text style={[modalStyles.formLabel, { color: palette.textSub, marginTop: 8 }]}>
-                    Fecha de Nacimiento (AAAA-MM-DD)
+                    {HAS_NATIVE_DATE_PICKER ? 'Fecha de Nacimiento' : 'Fecha de Nacimiento (AAAA-MM-DD)'}
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <TextInput
-                      style={[
-                        modalStyles.formInput,
-                        {
-                          flex: 1,
-                          backgroundColor: palette.bg,
-                          color: palette.text,
-                          borderColor: palette.border,
-                        },
-                      ]}
-                      value={editBirthDate}
-                      onChangeText={setEditBirthDate}
-                      onBlur={handleSaveProfile}
-                      placeholder="AAAA-MM-DD (Ej. 2001-08-15)"
-                      placeholderTextColor={palette.textSub}
-                      autoCapitalize="none"
-                    />
+                    {HAS_NATIVE_DATE_PICKER ? (
+                      <Pressable
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          profileBirthPicker.open();
+                        }}
+                        style={({ pressed }) => [
+                          modalStyles.formInput,
+                          {
+                            flex: 1,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            backgroundColor: palette.bg,
+                            borderColor: palette.border,
+                            opacity: pressed ? 0.7 : 1,
+                          },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Elegir fecha de nacimiento"
+                      >
+                        <Text style={{ color: palette.text, fontSize: 14 }}>{formatBirthDate(editBirthDate)}</Text>
+                        <Ionicons name="calendar-outline" size={16} color={palette.primary} />
+                      </Pressable>
+                    ) : (
+                      <TextInput
+                        style={[
+                          modalStyles.formInput,
+                          {
+                            flex: 1,
+                            backgroundColor: palette.bg,
+                            color: palette.text,
+                            borderColor: palette.border,
+                          },
+                        ]}
+                        value={editBirthDate}
+                        onChangeText={setEditBirthDate}
+                        onBlur={handleSaveProfile}
+                        placeholder="AAAA-MM-DD (Ej. 2001-08-15)"
+                        placeholderTextColor={palette.textSub}
+                        autoCapitalize="none"
+                      />
+                    )}
+                    {profileBirthPicker.element}
                     <View
                       style={[
                         modalStyles.ageNoticeBadge,

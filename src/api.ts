@@ -10,10 +10,10 @@ const STORAGE_KEY_SERVER_URL = '@evolve_server_url';
  * o desde la pantalla de inicio de sesión (se guarda en el dispositivo).
  */
 export const DEFAULT_SERVER_URL: string =
-  (process.env.EXPO_PUBLIC_API_URL || '').trim() || 'http://100.75.237.39:3002';
+  (process.env.EXPO_PUBLIC_API_URL || '').trim() || 'https://ubuntu-optiplex.taild30c5f.ts.net';
 
 // Direcciones antiguas que ya no existen: si quedaron guardadas, se ignoran
-const OBSOLETE_SERVER_URLS = ['http://192.168.78.209:3001', 'http://192.168.101.50:3001', 'http://192.168.0.168:3002'];
+const OBSOLETE_SERVER_URLS = ['http://192.168.78.209:3001', 'http://192.168.101.50:3001', 'http://192.168.0.168:3002', 'http://100.75.237.39:3002'];
 
 /**
  * fetch con tiempo límite. Sin esto, si el servidor no responde, las peticiones
@@ -188,7 +188,7 @@ export async function apiResetPassword(payload: {
 export async function apiCheckNickname(
   nickname: string,
   excludeUserId?: string,
-): Promise<{ available: boolean; nickname?: string; error?: string; message?: string }> {
+): Promise<{ available: boolean; nickname?: string; error?: string; message?: string; offline?: boolean }> {
   try {
     const clean = encodeURIComponent(nickname.trim().replace('@', ''));
     let url = `${getServerUrl()}/api/auth/check-nickname?nickname=${clean}`;
@@ -201,7 +201,7 @@ export async function apiCheckNickname(
     const data = await res.json();
     return data;
   } catch (err: any) {
-    return { available: false, error: err.message || 'Error de conexión' };
+    return { available: false, offline: true, error: err.message || 'Error de conexión' };
   }
 }
 

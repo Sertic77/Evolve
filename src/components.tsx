@@ -992,6 +992,159 @@ if (Platform.OS !== 'web') {
   }
 }
 
+/* ---------------- Selector de Fecha de Nacimiento (calendario nativo) ---------------- */
+let DateTimePickerAndroid: any = null;
+if (Platform.OS === 'android') {
+  try {
+    DateTimePickerAndroid = require('@react-native-community/datetimepicker').DateTimePickerAndroid;
+  } catch {
+    DateTimePickerAndroid = null;
+  }
+}
+
+/** true cuando hay calendario nativo (iOS/Android). En web se sigue escribiendo la fecha. */
+export const HAS_NATIVE_DATE_PICKER = Platform.OS !== 'web' && !!DateTimePicker;
+
+const BIRTH_MIN_DATE = new Date(1920, 0, 1);
+const BIRTH_DEFAULT_DATE = new Date(2000, 0, 1);
+
+export function parseDateKeyLocal(str?: string): Date | null {
+  if (!str) return null;
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(str.trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/** Texto legible de una fecha AAAA-MM-DD, ej. "14 may 2000". */
+export function formatBirthDate(str?: string): string {
+  const d = parseDateKeyLocal(str);
+  if (!d) return 'Seleccionar fecha';
+  return d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '');
+}
+
+/**
+ * Abre el calendario para elegir la fecha de nacimiento.
+ * - Android: diálogo de calendario nativo (tocando el año arriba se cambia rápido de año).
+ * - iOS: ruedas de día/mes/año en una tarjeta con "Listo".
+ * Devuelve la fecha como AAAA-MM-DD por onChange.
+ */
+export function openAndroidBirthDatePicker(value: string | undefined, onChange: (dateStr: string) => void) {
+  if (!DateTimePickerAndroid) return false;
+  const today = new Date();
+  DateTimePickerAndroid.open({
+    value: parseDateKeyLocal(value) || BIRTH_DEFAULT_DATE,
+    mode: 'date',
+    display: 'calendar',
+    maximumDate: today,
+    minimumDate: BIRTH_MIN_DATE,
+    positiveButton: { label: 'Listo' },
+    negativeButton: { label: 'Cancelar' },
+    onValueChange: (_event: any, d: Date) => {
+      if (d) onChange(dateKey(d));
+    },
+    onDismiss: () => {},
+  });
+  return true;
+}
+
+export function BirthDatePickerIOS({
+  visible,
+  value,
+  onClose,
+  onChange,
+}: {
+  visible: boolean;
+  value?: string;
+  onClose: () => void;
+  onChange: (dateStr: string) => void;
+}) {
+  const activePaletteId = useStore((st) => st.activePaletteId);
+  const customPalettes = useStore((st) => st.customPalettes);
+  const palette = getActivePalette({ activePaletteId, customPalettes });
+  // Se vuelve a montar en cada apertura (ver key en useBirthDatePicker), así parte de la fecha actual.
+  const [temp, setTemp] = useState<Date>(() => parseDateKeyLocal(value) || BIRTH_DEFAULT_DATE);
+
+  if (!visible || !DateTimePicker || Platform.OS !== 'ios') return null;
+
+  return (
+    <Modal transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={s.modalBackdrop} onPress={onClose}>
+        <Pressable
+          style={[
+            s.datePickerCard,
+            {
+              backgroundColor: palette.isDark ? '#1E293B' : '#FFFFFF',
+              borderColor: getPaletteColorWithAlpha(palette.primary, 0.35),
+            },
+          ]}
+        >
+          <Text style={{ fontSize: 15, fontWeight: '800', color: palette.text, textAlign: 'center', marginBottom: 4 }}>
+            Fecha de nacimiento
+          </Text>
+          <DateTimePicker
+            value={temp}
+            mode="date"
+            display="spinner"
+            maximumDate={new Date()}
+            minimumDate={BIRTH_MIN_DATE}
+            themeVariant={palette.isDark ? 'dark' : 'light'}
+            textColor={palette.text}
+            locale="es-ES"
+            onChange={(_: any, d?: Date) => {
+              if (d) setTemp(d);
+            }}
+          />
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+            <Pressable
+              onPress={onClose}
+              style={{ flex: 1, paddingVertical: 12, borderRadius: 14, alignItems: 'center', borderWidth: 1, borderColor: palette.border }}
+            >
+              <Text style={{ fontWeight: '700', color: palette.textSub }}>Cancelar</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                onChange(dateKey(temp));
+                onClose();
+              }}
+              style={{ flex: 1, paddingVertical: 12, borderRadius: 14, alignItems: 'center', backgroundColor: palette.primary }}
+            >
+              <Text style={{ fontWeight: '800', color: '#FFFFFF' }}>Listo</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+/**
+ * Hook práctico: devuelve una función `open()` que abre el calendario correcto
+ * para la plataforma y el elemento del modal de iOS que hay que renderizar.
+ */
+export function useBirthDatePicker(value: string | undefined, onChange: (dateStr: string) => void) {
+  const [iosVisible, setIosVisible] = useState(false);
+  const [openCount, setOpenCount] = useState(0);
+  const open = () => {
+    if (Platform.OS === 'android') {
+      openAndroidBirthDatePicker(value, onChange);
+    } else if (Platform.OS === 'ios') {
+      setOpenCount((n) => n + 1);
+      setIosVisible(true);
+    }
+  };
+  const element = (
+    <BirthDatePickerIOS
+      key={openCount}
+      visible={iosVisible}
+      value={value}
+      onClose={() => setIosVisible(false)}
+      onChange={onChange}
+    />
+  );
+  return { open, element };
+}
+
 export function DateSelector({ date, onChange }: { date: Date; onChange: (d: Date) => void }) {
   const activePaletteId = useStore((st) => st.activePaletteId);
   const customPalettes = useStore((st) => st.customPalettes);

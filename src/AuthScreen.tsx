@@ -15,6 +15,7 @@ import {
   Easing,
   TouchableOpacity,
   Dimensions,
+  Keyboard,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,6 +33,7 @@ import {
   checkServerHealth,
 } from './api';
 import EvolveLogo from './EvolveLogo';
+import { HAS_NATIVE_DATE_PICKER, formatBirthDate, useBirthDatePicker } from './components';
 import { pullUserDataFromDatabase } from './syncService';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -160,6 +162,7 @@ export default function AuthScreen() {
     checking: boolean;
     available: boolean | null;
     message: string;
+    offline?: boolean;
   }>({ checking: false, available: null, message: '' });
 
   // Campos obligatorios de perfil atlético para registro
@@ -167,6 +170,7 @@ export default function AuthScreen() {
   const [height, setHeight] = useState('175');
   const [birthDate, setBirthDate] = useState('2000-05-14');
   const calculatedAge = useMemo(() => calculateAgeFromBirthDate(birthDate), [birthDate]);
+  const birthPicker = useBirthDatePicker(birthDate, setBirthDate);
 
   // Estados para Recuperación de Contraseña Funcional
   const [forgotModalOpen, setForgotModalOpen] = useState(false);
@@ -258,10 +262,20 @@ export default function AuthScreen() {
     setNickStatus((prev) => ({ ...prev, checking: true }));
     const timer = setTimeout(async () => {
       const res = await apiCheckNickname(clean);
+      if (res.offline) {
+        // Sin respuesta del servidor: no sabemos si está libre, no decir "en uso".
+        setNickStatus({
+          checking: false,
+          available: null,
+          message: 'No se pudo verificar el apodo: sin conexión con el servidor.',
+          offline: true,
+        });
+        return;
+      }
       setNickStatus({
         checking: false,
         available: res.available,
-        message: res.available ? `✓ @${clean} está disponible` : (res.message || `✕ @${clean} ya está en uso`),
+        message: res.available ? `✓ @${clean} está disponible` : (res.message || res.error || `✕ @${clean} ya está en uso`),
       });
     }, 380);
 
@@ -953,7 +967,7 @@ export default function AuthScreen() {
                       style={{
                         fontSize: 11,
                         fontWeight: '600',
-                        color: nickStatus.available ? '#10B981' : '#EF4444',
+                        color: nickStatus.offline ? '#F59E0B' : nickStatus.available ? '#10B981' : '#EF4444',
                         marginTop: 3,
                         marginBottom: 4,
                         marginLeft: 2,
@@ -1019,17 +1033,39 @@ export default function AuthScreen() {
                       <Text style={[styles.inputLabel, { color: palette.textSub }]}>
                         FECHA DE NACIMIENTO
                       </Text>
-                      <View style={[styles.inputWrapper, { backgroundColor: palette.bg, borderColor: palette.border }]}>
-                        <Ionicons name="calendar-outline" size={16} color={palette.primary} />
-                        <TextInput
-                          style={[styles.textInput, { color: palette.text }]}
-                          placeholder="2000-05-14"
-                          placeholderTextColor={palette.textSub}
-                          value={birthDate}
-                          onChangeText={setBirthDate}
-                          onFocus={() => scrollRef.current?.scrollTo({ y: 340, animated: true })}
-                        />
-                      </View>
+                      {HAS_NATIVE_DATE_PICKER ? (
+                        <Pressable
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            birthPicker.open();
+                          }}
+                          style={({ pressed }) => [
+                            styles.inputWrapper,
+                            { backgroundColor: palette.bg, borderColor: palette.border, opacity: pressed ? 0.7 : 1 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Elegir fecha de nacimiento"
+                        >
+                          <Ionicons name="calendar-outline" size={16} color={palette.primary} />
+                          <Text style={[styles.textInput, { color: palette.text, paddingVertical: 0 }]} numberOfLines={1}>
+                            {formatBirthDate(birthDate)}
+                          </Text>
+                          <Ionicons name="chevron-down" size={14} color={palette.textSub} />
+                        </Pressable>
+                      ) : (
+                        <View style={[styles.inputWrapper, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+                          <Ionicons name="calendar-outline" size={16} color={palette.primary} />
+                          <TextInput
+                            style={[styles.textInput, { color: palette.text }]}
+                            placeholder="2000-05-14"
+                            placeholderTextColor={palette.textSub}
+                            value={birthDate}
+                            onChangeText={setBirthDate}
+                            onFocus={() => scrollRef.current?.scrollTo({ y: 340, animated: true })}
+                          />
+                        </View>
+                      )}
+                      {birthPicker.element}
                     </View>
                   </View>
 

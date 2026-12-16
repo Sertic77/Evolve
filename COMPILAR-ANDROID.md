@@ -16,5 +16,6 @@ El proyecto usa "Continuous Native Generation": la carpeta `android/` se genera 
 Para cada versión nueva sube `expo.android.versionCode` (y `expo.version`) en `app.json`.
 Usa SIEMPRE la misma llave: si se pierde, el APK nuevo no podrá instalarse encima del anterior.
 
-El servidor se llama por HTTP (Tailscale), por eso `expo-build-properties` activa `usesCleartextTraffic`
-en Android y `NSAllowsArbitraryLoads` en iOS. Al pasar a HTTPS se pueden quitar.
+La app se conecta al servidor por HTTPS a través de Tailscale Funnel
+(`https://ubuntu-optiplex.taild30c5f.ts.net`, ver `src/api.ts`), así que los celulares no necesitan Tailscale
+y no hace falta permitir tráfico HTTP sin cifrar.
